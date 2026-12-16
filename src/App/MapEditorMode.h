@@ -64,6 +64,7 @@ public:
     float GridSpacingMeters() const { return m_gridSpacingMeters; }
     int GridHalfCellCount() const { return m_gridHalfCellCount; }
     bool GridVisible() const { return m_showGrid; }
+    bool UsesGpuGrid() const { return m_useGpuGrid; }
     float GridLineWidthMeters() const { return m_gridLineWidthMeters; }
     bool CameraWindowVisible() const { return m_showCameraWindow; }
     void SetCameraWindowVisible(bool visible)
@@ -181,6 +182,7 @@ private:
     std::optional<std::filesystem::path> m_closedMapFolder;
     AssetValidator m_assetValidator;
     bool m_showGrid = true;
+    bool m_useGpuGrid = false;
     bool m_gridSnapEnabled = false;
     float m_gridSpacingMeters = 1.0f;
     int m_gridHalfCellCount = 10;

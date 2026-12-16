@@ -1426,6 +1426,12 @@ bool MapEditorMode::DrawUi(HWND__* owner, bool* outputWindowVisible)
         ImGui::Text("Clear areas: %zu", document.clearAreas.size());
         ImGui::SeparatorText("Grid");
         if (ImGui::Checkbox("Show Grid", &m_showGrid)) m_sceneReloadRequested = true;
+        int gridRenderer = m_useGpuGrid ? 1 : 0;
+        if (ImGui::Combo("Grid renderer", &gridRenderer, "Existing\0GPU grid\0"))
+        {
+            m_useGpuGrid = gridRenderer == 1;
+            m_sceneReloadRequested = true;
+        }
         ImGui::Checkbox("Grid Snap", &m_gridSnapEnabled);
         ImGui::TextDisabled("Snap movement in world XYZ using Spacing (m).");
         bool gridChanged = ImGuiWidgets::SliderFloatWithControls(

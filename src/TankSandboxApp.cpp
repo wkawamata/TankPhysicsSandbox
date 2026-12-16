@@ -2141,6 +2141,7 @@ void TankSandboxApp::DrawToolUi()
         {
             m_mapEditorMode.ConsumeClosedMapFolder();
             ReloadCustomMaps();
+            m_sceneRenderer.SetProceduralGridSettings({});
             m_mapEditorScenePresenter.Clear();
             m_sceneRenderer.SetScene(Engine::Scene{});
             m_appMode = AppMode::TopMenu;
@@ -2164,7 +2165,7 @@ void TankSandboxApp::DrawToolUi()
                     m_mapEditorMode.GridSpacingMeters(),
                     m_mapEditorMode.GridHalfCellCount(),
                     m_mapEditorMode.GridLineWidthMeters(),
-                    m_mapEditorMode.GridVisible() };
+                    m_mapEditorMode.GridVisible() && !m_mapEditorMode.UsesGpuGrid() };
                 const Tank::Rendering::MapEditorPreviewSettings preview = {
                     m_mapEditorMode.SelectedInstanceId(), m_mapEditorMode.HiddenInstanceIds(),
                     m_mapEditorMode.ShowVisualMeshes(), m_mapEditorMode.ShowHitMeshes(),
@@ -2189,6 +2190,13 @@ void TankSandboxApp::DrawToolUi()
                     m_sceneRenderer.ReloadSceneResources(scene);
                     m_sceneRenderer.SetDisplayInstanceCount(
                         static_cast<int>(scene.instances.size()));
+                    Engine::ProceduralGridDesc gpuGrid;
+                    gpuGrid.enabled = m_mapEditorMode.GridVisible() && m_mapEditorMode.UsesGpuGrid();
+                    gpuGrid.xzPlane = true;
+                    gpuGrid.origin[1] = 0.002f;
+                    gpuGrid.spacing = grid.spacingMeters;
+                    gpuGrid.halfExtent = static_cast<unsigned int>(grid.halfCellCount);
+                    m_sceneRenderer.SetProceduralGridSettings(gpuGrid);
                     const auto editorCamera = scene.camera;
                     ActivateOrbitCamera(scene, cameraPivot);
                     scene.camera = editorCamera;
@@ -2202,6 +2210,7 @@ void TankSandboxApp::DrawToolUi()
             }
             else
             {
+                m_sceneRenderer.SetProceduralGridSettings({});
                 m_mapEditorScenePresenter.Clear();
                 m_sceneRenderer.SetScene(Engine::Scene{});
                 m_sceneRenderer.SetDisplayInstanceCount(0);
