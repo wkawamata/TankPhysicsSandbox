@@ -38,6 +38,18 @@ add_subdirectory(External/JoltPhysics/Build External/JoltPhysics)
 # â”€â”€ RtPbrSurvey (D3D12 renderer) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 add_subdirectory(External/RtPbrSurvey)
 
+option(TANK_ENABLE_FLUID "Build the optional GPU fluid coupling host." OFF)
+if(TANK_ENABLE_FLUID)
+    set(fluid_dir "${CMAKE_CURRENT_SOURCE_DIR}/External/RtFluidSurvey")
+    if(NOT EXISTS "${fluid_dir}/RtFluidJolt/CMakeLists.txt")
+        message(FATAL_ERROR "Initialize External/RtFluidSurvey before enabling TANK_ENABLE_FLUID.")
+    endif()
+    set(RTFLUID_JOLT_TARGET Jolt)
+    add_subdirectory("${fluid_dir}/RtFluidEngine" deps/RtFluidEngine)
+    add_subdirectory("${fluid_dir}/RtFluidJolt" deps/RtFluidJolt)
+endif()
+
+
 find_package(nlohmann_json CONFIG REQUIRED)
 
 add_library(TankDiagnostics STATIC src/Diagnostics/Log.cpp src/Diagnostics/Log.h)
@@ -357,6 +369,18 @@ endif()
 
 # â”€â”€ D3D12 Agility SDK â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 rtpbrsurvey_copy_runtime_files(TankSandbox)
+
+if(TANK_ENABLE_FLUID)
+    add_library(TankFluidHost STATIC src/App/FluidCoupling.cpp src/App/FluidCoupling.h)
+    target_link_libraries(TankFluidHost PUBLIC TankPhysicsCore RtFluid::Jolt PRIVATE d3d12)
+    target_include_directories(TankFluidHost PUBLIC src)
+    target_link_libraries(TankSandbox PRIVATE TankFluidHost)
+    if(BUILD_TESTING)
+        add_executable(FluidCouplingTests tests/FluidCouplingTests.cpp)
+        target_link_libraries(FluidCouplingTests PRIVATE TankFluidHost d3d12 dxgi)
+    endif()
+endif()
+
 
 add_custom_command(TARGET TankSandbox POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
