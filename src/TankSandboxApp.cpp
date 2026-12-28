@@ -1519,6 +1519,18 @@ void TankSandboxApp::OnIdle()
         if (state.stepIndex != m_stageWaterProfileStep)
         {
             m_stageWaterProfileStep = state.stepIndex;
+            if (m_stageWaterProfileAdapter && state.stepIndex % 15 == 0)
+            {
+                for (const auto group : {DXGI_MEMORY_SEGMENT_GROUP_LOCAL, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL})
+                {
+                    DXGI_QUERY_VIDEO_MEMORY_INFO memory{};
+                    if (SUCCEEDED(m_stageWaterProfileAdapter->QueryVideoMemoryInfo(0, group, &memory)))
+                        std::fprintf(m_logFile, "[WATER VRAM] %d,%s,%llu,%llu\n", state.stepIndex,
+                            group == DXGI_MEMORY_SEGMENT_GROUP_LOCAL ? "local" : "nonlocal",
+                            static_cast<unsigned long long>(memory.CurrentUsage),
+                            static_cast<unsigned long long>(memory.Budget));
+                }
+            }
             const auto& water = m_trackedVehicleMode.Water();
             const auto tick = water.LastTiming();
             std::fprintf(m_logFile, "[WATER TICK] %d,%s,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f\n",
@@ -2733,6 +2745,13 @@ void TankSandboxApp::EnterTrackedVehicleMode()
     {
         auto& engine = m_sceneRenderer.EngineForDebugTools();
         engine.SetVSyncEnabled(!m_commandLineOptions.disableVSync);
+        m_stageWaterProfileAdapter.Reset();
+        const auto luid = m_graphicsDevice.Device()->GetAdapterLuid();
+        const HRESULT result = m_graphicsDevice.DxgiFactory()->EnumAdapterByLuid(
+            luid, IID_PPV_ARGS(&m_stageWaterProfileAdapter));
+        if (FAILED(result) && m_logFile)
+            std::fprintf(m_logFile, "[WATER PROFILE] DXGI memory counters unavailable (0x%08lx)\n",
+                static_cast<unsigned long>(result));
         if (m_logFile)
             std::fprintf(m_logFile, "[WATER PROFILE] viewport=%ux%u vsync=%s mode=%s\n",
                 m_windowInfo.width, m_windowInfo.height, engine.VSyncEnabled() ? "on" : "off",

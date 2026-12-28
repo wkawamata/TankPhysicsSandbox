@@ -179,6 +179,7 @@ private:
     bool m_stageSplash = true;
     int m_stageWaterProfileStep = 0;
     UINT64 m_stageWaterRendererFrame = 0;
+    Microsoft::WRL::ComPtr<IDXGIAdapter3> m_stageWaterProfileAdapter;
     Tank::App::WaterTestMode::Run m_waterRun = Tank::App::WaterTestMode::Run::Straight;
 #endif
     MapEditorMode m_mapEditorMode;
