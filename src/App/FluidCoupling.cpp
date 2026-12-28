@@ -8,6 +8,7 @@
 #include <Jolt/Physics/PhysicsSystem.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 
@@ -127,7 +128,75 @@ namespace Tank::App
         return hr;
     }
 
-    HRESULT FluidCoupling::Submit() noexcept
+    HRESULT FluidCoupling::EnableTiming(ID3D12Device& device) noexcept
+    {
+        HRESULT hr = m_queue->GetTimestampFrequency(&m_timerFrequency);
+        if (FAILED(hr) || !m_timerFrequency)
+            return FAILED(hr) ? hr : E_FAIL;
+
+        D3D12_HEAP_PROPERTIES heap{};
+        heap.Type = D3D12_HEAP_TYPE_READBACK;
+        D3D12_RESOURCE_DESC buffer{};
+        buffer.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+        buffer.Width = 2 * sizeof(UINT64);
+        buffer.Height = buffer.DepthOrArraySize = buffer.MipLevels = buffer.SampleDesc.Count = 1;
+        buffer.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        hr = device.CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &buffer,
+            D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&m_timerReadback));
+        if (FAILED(hr))
+            return hr;
+
+        const D3D12_QUERY_HEAP_DESC queries{D3D12_QUERY_HEAP_TYPE_TIMESTAMP, 2, 0};
+        return device.CreateQueryHeap(&queries, IID_PPV_ARGS(&m_timer));
+    }
+
+    void FluidCoupling::BeginTickTiming() noexcept
+    {
+        if (m_timer)
+        {
+            m_timing = {};
+            m_commands->EndQuery(m_timer.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0);
+        }
+    }
+
+    HRESULT FluidCoupling::FinishTick() noexcept
+    {
+        if (!m_timer)
+            return Submit();
+
+        m_commands->EndQuery(m_timer.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 1);
+        m_commands->ResolveQueryData(m_timer.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0, 2, m_timerReadback.Get(), 0);
+        HRESULT hr = Submit(true);
+        if (FAILED(hr))
+            return hr;
+
+        const D3D12_RANGE read{0, 2 * sizeof(UINT64)};
+        void* mapped = nullptr;
+        hr = m_timerReadback->Map(0, &read, &mapped);
+        if (FAILED(hr))
+            return hr;
+        const auto* times = static_cast<const UINT64*>(mapped);
+        if (times[1] >= times[0])
+            m_timing.gpuMs = float(1000.0 * double(times[1] - times[0]) / double(m_timerFrequency));
+        const D3D12_RANGE noWrite{};
+        m_timerReadback->Unmap(0, &noWrite);
+        return S_OK;
+    }
+
+    void FluidCoupling::StepWorld(Physics::PhysicsWorld& world, float dt) noexcept
+    {
+        if (!m_timer)
+        {
+            world.Step(dt);
+            return;
+        }
+        const auto start = std::chrono::steady_clock::now();
+        world.Step(dt);
+        m_timing.joltMs = std::chrono::duration<float, std::milli>(
+            std::chrono::steady_clock::now() - start).count();
+    }
+
+    HRESULT FluidCoupling::Submit(bool profile) noexcept
     {
         HRESULT hr = m_commands->Close();
         if (SUCCEEDED(hr))
@@ -136,7 +205,17 @@ namespace Tank::App
             m_queue->ExecuteCommandLists(1, lists);
             hr = m_queue->Signal(m_fence.Get(), ++m_signal);
             if (SUCCEEDED(hr))
-                hr = m_fence->SetEventOnCompletion(m_signal, nullptr);
+            {
+                if (profile)
+                {
+                    const auto start = std::chrono::steady_clock::now();
+                    hr = m_fence->SetEventOnCompletion(m_signal, nullptr);
+                    m_timing.fenceMs = std::chrono::duration<float, std::milli>(
+                        std::chrono::steady_clock::now() - start).count();
+                }
+                else
+                    hr = m_fence->SetEventOnCompletion(m_signal, nullptr);
+            }
             if (SUCCEEDED(hr) && m_fence->GetCompletedValue() == UINT64_MAX)
                 hr = DXGI_ERROR_DEVICE_REMOVED;
         }
@@ -246,13 +325,14 @@ namespace Tank::App
     {
         const HRESULT hr = Begin();
         if (FAILED(hr)) return hr;
+        BeginTickTiming();
         m_simulation.RecordTerrainStep(*m_commands.Get());
-        const HRESULT result = Submit();
+        const HRESULT result = FinishTick();
         if (FAILED(result)) return result;
         m_lastPressure = {};
         m_lastRawPressure = {};
         m_lastPressureScale = 1;
-        world.Step(m_simulation.Settings().timeStep);
+        StepWorld(world, m_simulation.Settings().timeStep);
         ++m_tick;
         return S_OK;
     }
@@ -288,6 +368,7 @@ namespace Tank::App
                 radiansPerDegree * JPH::Vec3(e.x, e.y, e.z));
             motion.rotation = {rotation.GetX(), rotation.GetY(), rotation.GetZ(), rotation.GetW()};
         }
+        BeginTickTiming();
         if (!m_simulation.RecordMovingStep(*m_commands.Get(), motion, false, m_pressure.Output()))
         {
             hr = m_commands->Close();
@@ -302,7 +383,7 @@ namespace Tank::App
             m_faulted = true;
             return FAILED(hr) ? hr : E_UNEXPECTED;
         }
-        hr = Submit();
+        hr = FinishTick();
         if (FAILED(hr))
             return hr;
 
@@ -352,7 +433,7 @@ namespace Tank::App
         }
 
         m_lastPressure = sample.impulse;
-        world.Step(dt);
+        StepWorld(world, dt);
         ++m_tick;
         return S_OK;
     }

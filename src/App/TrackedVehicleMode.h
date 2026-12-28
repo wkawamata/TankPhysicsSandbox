@@ -43,7 +43,13 @@ public:
     bool Enter(RtPbrSurvey::SceneRenderer& renderer);
     void Exit(RtPbrSurvey::SceneRenderer& renderer);
 #ifdef TANK_ENABLE_FLUID
-    void SetWaterGraphics(GraphicsDevice& graphics) { m_waterGraphics = &graphics; }
+    void SetWaterGraphics(GraphicsDevice& graphics, bool profile, bool dry)
+    {
+        m_waterGraphics = &graphics;
+        m_stageWaterProfile = profile;
+        m_stageWaterDry = dry;
+    }
+    const Tank::App::StageWater& Water() const { return m_stageWater; }
     bool HasStageWater() const { return m_stageWater.Active(); }
     bool ReportStageWater(FILE* log) { return m_stageWater.Report(log); }
     void StopStageWater(RtPbrSurvey::SceneRenderer& renderer) { m_stageWater.Stop(renderer); }
@@ -238,6 +244,8 @@ private:
     bool InitializeStageWater(RtPbrSurvey::SceneRenderer& renderer);
     GraphicsDevice* m_waterGraphics = nullptr;
     Tank::App::StageWater m_stageWater;
+    bool m_stageWaterProfile = false;
+    bool m_stageWaterDry = false;
 #endif
     bool m_active = false;
     std::array<RtPbrSurvey::DebugLineHandle, 32> m_mortarRangeLines = {};

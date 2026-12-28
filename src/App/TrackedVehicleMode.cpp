@@ -304,7 +304,7 @@ float TrackedVehicleMode::NormalizeRawGamepadAxis(
 bool TrackedVehicleMode::InitializeStageWater(RtPbrSurvey::SceneRenderer& renderer)
 {
     m_stageWater.Stop(renderer);
-    if (!m_manifestMap || !m_manifestMap->water)
+    if (m_stageWaterDry || !m_manifestMap || !m_manifestMap->water)
         return true;
     const auto& settings = m_test.Settings();
     auto hull = settings.collisionProfile.movementShape;
@@ -318,7 +318,7 @@ bool TrackedVehicleMode::InitializeStageWater(RtPbrSurvey::SceneRenderer& render
         return false;
     }
     return m_stageWater.Start(*m_waterGraphics, renderer, *m_manifestMap->water, m_manifestHitMeshes,
-        hull, m_mapLoadStatus);
+        hull, m_mapLoadStatus, m_stageWaterProfile);
 }
 #endif
 

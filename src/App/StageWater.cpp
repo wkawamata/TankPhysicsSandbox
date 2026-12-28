@@ -80,7 +80,7 @@ namespace Tank::App
 
     bool StageWater::Start(GraphicsDevice& graphics, RtPbrSurvey::SceneRenderer& renderer,
         const Map::WaterArea& area, std::span<const Map::HitTriangleMesh> meshes,
-        const Physics::TankShapeSettings& hull, std::string& error)
+        const Physics::TankShapeSettings& hull, std::string& error, bool timing)
     {
         Stop(renderer);
         const auto heights = RasterizeBed(area, meshes);
@@ -117,6 +117,11 @@ namespace Tank::App
         if (FAILED(fluid->Initialize(*graphics.Device(), *graphics.CommandQueue(), settings, m_origin, seeds, heights)))
         {
             error = "Could not initialize the stage water solver.";
+            return false;
+        }
+        if (timing && FAILED(fluid->EnableTiming(*graphics.Device())))
+        {
+            error = "Could not initialize the stage water GPU timer.";
             return false;
         }
         fluid->SetPaused(false);
@@ -179,6 +184,7 @@ namespace Tank::App
             const float force = std::hypot(j[0], j[1], j[2]) / seconds;
             m_peakForce = (std::max)(m_peakForce, force);
             m_wetTicks += force >= 50.0f;
+            m_lastPhase = force >= 50.0f ? "wet" : "hull";
         }
         else if (hr == E_INVALIDARG)
             hr = S_FALSE;
@@ -189,6 +195,7 @@ namespace Tank::App
             {
                 ++m_fixedTicks;
                 m_fixedAfterWet += m_wetTicks != 0;
+                m_lastPhase = m_wetTicks ? "exit" : "approach";
             }
         }
         m_changed |= hr == S_OK;

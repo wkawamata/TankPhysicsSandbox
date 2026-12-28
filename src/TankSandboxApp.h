@@ -173,6 +173,10 @@ private:
     bool m_waterAutoPlay = false;
     bool m_waterValidate = false;
     bool m_stageWaterCrossing = false;
+    bool m_stageWaterProfile = false;
+    bool m_stageWaterProfileDry = false;
+    int m_stageWaterProfileStep = 0;
+    UINT64 m_stageWaterRendererFrame = 0;
     Tank::App::WaterTestMode::Run m_waterRun = Tank::App::WaterTestMode::Run::Straight;
 #endif
     MapEditorMode m_mapEditorMode;

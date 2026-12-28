@@ -30,7 +30,7 @@ Joltとレンダラーは同じglTFの `Hit` と `Visual` を使う。入場時�
 `TankSandbox.exe` の作業ディレクトリは通常のアプリ起動時と同じビルドルートを使う。
 
 ```powershell
-.DebugTankSandbox.exe --scene tracked-vehicle --map-name RiverCrossing --stage-water-crossing --capture-after-frames 265 --quit-after-capture --water-validate -LogToFile river-crossing.log
+.\Debug\TankSandbox.exe --scene tracked-vehicle --map-name RiverCrossing --stage-water-crossing --capture-after-frames 265 --quit-after-capture --water-validate -LogToFile river-crossing.log
 ```
 
 `--stage-water-crossing` は検証用の前進入力を与える。通常プレイはTop Menuから開始する。実機の終了コードと `[STAGE WATER]` の結果、D3D12ログを確認する。

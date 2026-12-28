@@ -15,11 +15,13 @@ namespace Tank::App
     public:
         bool Start(GraphicsDevice& graphics, RtPbrSurvey::SceneRenderer& renderer,
             const Map::WaterArea& area, std::span<const Map::HitTriangleMesh> meshes,
-            const Physics::TankShapeSettings& hull, std::string& error);
+            const Physics::TankShapeSettings& hull, std::string& error, bool timing);
         void Stop(RtPbrSurvey::SceneRenderer& renderer);
         bool Step(Physics::PhysicsWorld& world, std::uint32_t body, float seconds);
         bool Active() const noexcept { return m_fluid != nullptr; }
         bool Report(FILE* log);
+        FluidTickTiming LastTiming() const noexcept { return m_fluid ? m_fluid->LastTiming() : FluidTickTiming{}; }
+        const char* LastPhase() const noexcept { return m_lastPhase; }
         bool Failed() const noexcept { return m_failed; }
 
     private:
@@ -34,6 +36,7 @@ namespace Tank::App
         unsigned m_bodyTicks = 0;
         unsigned m_wetTicks = 0;
         unsigned m_fixedAfterWet = 0;
+        const char* m_lastPhase = "fixed";
         bool m_changed = false;
         bool m_failed = false;
     };

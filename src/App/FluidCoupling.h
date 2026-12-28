@@ -20,6 +20,13 @@ namespace Tank::App
         float highestY = 0;
     };
 
+    struct FluidTickTiming
+    {
+        float gpuMs = -1;
+        float fenceMs = -1;
+        float joltMs = -1;
+    };
+
     struct PressureStepLimits
     {
         // Both positive enables the optional host-side feedback limits.
@@ -43,6 +50,8 @@ namespace Tank::App
         [[nodiscard]] HRESULT Synchronize() noexcept;
         [[nodiscard]] HRESULT TickTerrain(Physics::PhysicsWorld& world) noexcept;
         [[nodiscard]] HRESULT ReadWaterStats(FluidWaterStats& stats) noexcept;
+        [[nodiscard]] HRESULT EnableTiming(ID3D12Device& device) noexcept;
+        const FluidTickTiming& LastTiming() const noexcept { return m_timing; }
         const RtFluid::PicPressureImpulse& LastPressure() const noexcept { return m_lastPressure; }
         const RtFluid::PicPressureImpulse& LastRawPressure() const noexcept { return m_lastRawPressure; }
         float LastPressureScale() const noexcept { return m_lastPressureScale; }
@@ -60,7 +69,10 @@ namespace Tank::App
 
     private:
         [[nodiscard]] HRESULT Begin() noexcept;
-        [[nodiscard]] HRESULT Submit() noexcept;
+        [[nodiscard]] HRESULT Submit(bool profile = false) noexcept;
+        void BeginTickTiming() noexcept;
+        [[nodiscard]] HRESULT FinishTick() noexcept;
+        void StepWorld(Physics::PhysicsWorld& world, float dt) noexcept;
 
         RtFluid::PicSimulation m_simulation;
         RtFluid::PicPressureReadback m_pressure;
@@ -69,6 +81,10 @@ namespace Tank::App
         Microsoft::WRL::ComPtr<ID3D12CommandAllocator> m_allocator;
         Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList> m_commands;
         Microsoft::WRL::ComPtr<ID3D12Resource> m_seed;
+        Microsoft::WRL::ComPtr<ID3D12QueryHeap> m_timer;
+        Microsoft::WRL::ComPtr<ID3D12Resource> m_timerReadback;
+        UINT64 m_timerFrequency = 0;
+        FluidTickTiming m_timing;
         RtFluid::PicPressureImpulse m_lastPressure{};
         RtFluid::PicPressureImpulse m_lastRawPressure{};
         float m_lastPressureScale = 1;
