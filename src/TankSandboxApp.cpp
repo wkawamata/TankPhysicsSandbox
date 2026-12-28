@@ -192,6 +192,10 @@ void TankSandboxApp::ParseCommandLineArgs(WCHAR* argv[], int argc)
             m_stageWaterProfileDry = arg == L"--stage-water-profile-dry";
             m_stageWaterCrossing = true;
         }
+        else if (arg == L"--no-stage-foam")
+            m_stageFoam = false;
+        else if (arg == L"--no-stage-splash")
+            m_stageSplash = false;
         else if (arg == L"--water-validate")
             m_waterValidate = true;
         else if (arg == L"--water-run" && i + 1 < argc)
@@ -1394,6 +1398,10 @@ void TankSandboxApp::OnIdle()
     const auto captureStart = PerformanceClock::now();
     UpdateCaptureSession();
     timing.Phase(CpuPhase::Capture) = ElapsedMs(captureStart);
+#ifdef TANK_ENABLE_FLUID
+    if (m_trackedVehicleMode.HasStageWater())
+        m_sceneRenderer.EngineForDebugTools().SetWaterEffects(m_stageFoam, m_stageSplash);
+#endif
     const auto rendererStart = PerformanceClock::now();
 
     m_sceneRenderer.RunFrame(
@@ -1525,12 +1533,17 @@ void TankSandboxApp::OnIdle()
         {
             m_stageWaterRendererFrame = checkpoints.front().frameId;
             float waterMs = 0;
+            float splashMs = 0;
             for (const auto& pass : timing.gpu.passes)
+            {
                 if (pass.name == "Water splat and thickness" || pass.name == "Water depth filter" ||
                     pass.name == "Water HDR composite")
                     waterMs += pass.ms;
-            std::fprintf(m_logFile, "[WATER RENDER] %llu,%.4f,%.4f\n",
-                static_cast<unsigned long long>(m_stageWaterRendererFrame), timing.gpu.totalMs, waterMs);
+                else if (pass.name == "Water splash")
+                    splashMs += pass.ms;
+            }
+            std::fprintf(m_logFile, "[WATER RENDER] %llu,%.4f,%.4f,%.4f\n",
+                static_cast<unsigned long long>(m_stageWaterRendererFrame), timing.gpu.totalMs, waterMs, splashMs);
         }
     }
 #endif
@@ -2359,6 +2372,20 @@ void TankSandboxApp::DrawToolUi()
 #endif
     case AppMode::PhysicsTrackedVehicle:
         {
+#ifdef TANK_ENABLE_FLUID
+            if (m_trackedVehicleMode.HasStageWater())
+            {
+                const ImGuiViewport* viewport = ImGui::GetMainViewport();
+                ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x - 20.0f,
+                    viewport->WorkPos.y + 24.0f), ImGuiCond_Appearing, ImVec2(1.0f, 0.0f));
+                if (ImGui::Begin("Water Effects", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+                {
+                    ImGui::Checkbox("Foam", &m_stageFoam);
+                    ImGui::Checkbox("Splash", &m_stageSplash);
+                }
+                ImGui::End();
+            }
+#endif
             const Tank::Input::GamepadState& gp = m_gamepad.State();
             m_trackedVehiclePanelCtx.gamepadState = gp;
             m_trackedVehiclePanelCtx.inputDeviceProfile =

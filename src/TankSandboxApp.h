@@ -175,6 +175,8 @@ private:
     bool m_stageWaterCrossing = false;
     bool m_stageWaterProfile = false;
     bool m_stageWaterProfileDry = false;
+    bool m_stageFoam = true;
+    bool m_stageSplash = true;
     int m_stageWaterProfileStep = 0;
     UINT64 m_stageWaterRendererFrame = 0;
     Tank::App::WaterTestMode::Run m_waterRun = Tank::App::WaterTestMode::Run::Straight;

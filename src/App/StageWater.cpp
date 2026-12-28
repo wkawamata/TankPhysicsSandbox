@@ -159,6 +159,7 @@ namespace Tank::App
             return;
         auto& engine = renderer.EngineForDebugTools();
         engine.SetWaterSurfaceEnabled(false);
+        engine.SetWaterEffects(true, false);
         engine.SetFluidGpuProducers({}, {});
         engine.SetParticleGpuProducer({});
         renderer.SetParticleSystem({});
