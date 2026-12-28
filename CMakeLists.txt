@@ -36,7 +36,8 @@ set(JPH_USE_DX12 OFF CACHE BOOL "Disable Jolt's optional DX12 debug renderer." F
 add_subdirectory(External/JoltPhysics/Build External/JoltPhysics)
 
 # â”€â”€ RtPbrSurvey (D3D12 renderer) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-add_subdirectory(External/RtPbrSurvey)
+set(TANK_RENDERER_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/External/RtPbrSurvey" CACHE PATH
+    "RtPbrSurvey source directory, normally the pinned submodule.")
 
 option(TANK_ENABLE_FLUID "Build the optional GPU fluid coupling host." OFF)
 if(TANK_ENABLE_FLUID)
@@ -47,7 +48,9 @@ if(TANK_ENABLE_FLUID)
     set(RTFLUID_JOLT_TARGET Jolt)
     add_subdirectory("${fluid_dir}/RtFluidEngine" deps/RtFluidEngine)
     add_subdirectory("${fluid_dir}/RtFluidJolt" deps/RtFluidJolt)
+    set(RTPBRSURVEY_ENABLE_WATER_SURFACE ON)
 endif()
+add_subdirectory("${TANK_RENDERER_SOURCE_DIR}" External/RtPbrSurvey)
 
 
 find_package(nlohmann_json CONFIG REQUIRED)
@@ -374,6 +377,8 @@ if(TANK_ENABLE_FLUID)
     add_library(TankFluidHost STATIC src/App/FluidCoupling.cpp src/App/FluidCoupling.h)
     target_link_libraries(TankFluidHost PUBLIC TankPhysicsCore RtFluid::Jolt PRIVATE d3d12)
     target_include_directories(TankFluidHost PUBLIC src)
+    target_sources(TankSandbox PRIVATE src/App/WaterTestMode.cpp src/App/WaterTestMode.h)
+    target_compile_definitions(TankSandbox PRIVATE TANK_ENABLE_FLUID)
     target_link_libraries(TankSandbox PRIVATE TankFluidHost)
     if(BUILD_TESTING)
         add_executable(FluidCouplingTests tests/FluidCouplingTests.cpp)
@@ -487,7 +492,7 @@ if(BUILD_TESTING)
     add_test(NAME TankMap.GltfHitMesh COMMAND GltfHitMeshTests)
 
     add_executable(GltfNodeMeshTests
-        External/RtPbrSurvey/Tests/GltfNodeMeshTests.cpp)
+        "${TANK_RENDERER_SOURCE_DIR}/Tests/GltfNodeMeshTests.cpp")
     target_link_libraries(GltfNodeMeshTests PRIVATE RtPbrSurvey::SceneRenderer)
     if(MSVC)
         target_compile_options(GltfNodeMeshTests PRIVATE /permissive)
@@ -1078,20 +1083,20 @@ if(BUILD_TESTING)
     )
 
     add_executable(RendererCpuTimingTests tests/RendererCpuTimingTests.cpp)
-    target_include_directories(RendererCpuTimingTests PRIVATE External/RtPbrSurvey)
+    target_include_directories(RendererCpuTimingTests PRIVATE "${TANK_RENDERER_SOURCE_DIR}")
     add_test(NAME TankApp.RendererCpuTiming COMMAND RendererCpuTimingTests)
 
     add_executable(PerformanceReportTests tests/PerformanceReportTests.cpp)
-    target_include_directories(PerformanceReportTests PRIVATE src External/RtPbrSurvey)
+    target_include_directories(PerformanceReportTests PRIVATE src "${TANK_RENDERER_SOURCE_DIR}")
     target_link_libraries(PerformanceReportTests PRIVATE TankDiagnostics)
     add_test(NAME TankApp.PerformanceReport COMMAND PerformanceReportTests)
 
     add_executable(PerformanceMeterTests tests/PerformanceMeterTests.cpp)
-    target_include_directories(PerformanceMeterTests PRIVATE src External/RtPbrSurvey)
+    target_include_directories(PerformanceMeterTests PRIVATE src "${TANK_RENDERER_SOURCE_DIR}")
     add_test(NAME TankApp.PerformanceMeter COMMAND PerformanceMeterTests)
 
     add_executable(GameViewportTests tests/GameViewportTests.cpp)
-    target_include_directories(GameViewportTests PRIVATE src External/RtPbrSurvey)
+    target_include_directories(GameViewportTests PRIVATE src "${TANK_RENDERER_SOURCE_DIR}")
     target_link_libraries(GameViewportTests PRIVATE nlohmann_json::nlohmann_json)
     add_test(NAME TankApp.GameViewport COMMAND GameViewportTests)
 

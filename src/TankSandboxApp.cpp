@@ -169,12 +169,29 @@ void TankSandboxApp::ParseCommandLineArgs(WCHAR* argv[], int argc)
             {
                 m_autoSceneMode = AppMode::PhysicsBoxDrop;
             }
+#ifdef TANK_ENABLE_FLUID
+            else if (scene == L"water-test")
+            {
+                m_autoSceneMode = AppMode::WaterTest;
+            }
+#endif
             else if (scene == L"tracked-vehicle")
             {
                 m_autoSceneMode = AppMode::PhysicsTrackedVehicle;
             }
             i++;
         }
+#ifdef TANK_ENABLE_FLUID
+        else if (arg == L"--water-play")
+            m_waterAutoPlay = true;
+        else if (arg == L"--water-depth" && i + 1 < argc)
+        {
+            const std::wstring value(argv[++i]);
+            if (value.size() != 1 || value[0] < L'0' || value[0] > L'3')
+                throw std::invalid_argument("--water-depth requires a preset number from 0 to 3.");
+            m_waterDepthPreset = value[0] - L'0';
+        }
+#endif
         else if (arg == L"--capture-after-frames" && i + 1 < argc)
         {
             m_autoCaptureFrameCount = _wtoi64(argv[i + 1]);
@@ -677,6 +694,13 @@ void TankSandboxApp::OnInit()
         case AppMode::PhysicsBoxDrop:
             EnterBoxDropMode();
             break;
+#ifdef TANK_ENABLE_FLUID
+        case AppMode::WaterTest:
+            EnterWaterTest();
+            if (m_appMode != AppMode::WaterTest)
+                throw std::runtime_error(m_waterTestMode.Status());
+            break;
+#endif
         case AppMode::PhysicsTrackedVehicle:
             EnterTrackedVehicleMode();
             if (m_logFile)
@@ -831,6 +855,10 @@ void TankSandboxApp::OnDestroy()
 {
     SaveUiLayoutSettings();
     Tank::Diagnostics::SetLogSink(nullptr);
+#ifdef TANK_ENABLE_FLUID
+    if (m_appMode == AppMode::WaterTest)
+        m_waterTestMode.Exit(m_sceneRenderer);
+#endif
     m_sceneRenderer.Shutdown();
     if (m_logFile)
     {
@@ -908,6 +936,10 @@ void TankSandboxApp::OnKeyDown(UINT8 key)
         }
         if (m_appMode != AppMode::TopMenu)
         {
+#ifdef TANK_ENABLE_FLUID
+            if (m_appMode == AppMode::WaterTest)
+                m_waterTestMode.Exit(m_sceneRenderer);
+#endif
             m_appMode = AppMode::TopMenu;
             m_boxDropMode.Exit();
             m_trackedVehicleMode.Exit(m_sceneRenderer);
@@ -1180,6 +1212,14 @@ void TankSandboxApp::OnIdle()
         timing.Phase(CpuPhase::Simulation) = ElapsedMs(modeStart);
         m_captureSimulationSeconds += 1.0 / 60.0;
     }
+#ifdef TANK_ENABLE_FLUID
+    else if (advanceSimulation && m_appMode == AppMode::WaterTest)
+    {
+        if (m_waterTestMode.Update(m_sceneRenderer))
+            m_captureSimulationSeconds += 1.0 / 60.0;
+        timing.Phase(CpuPhase::Simulation) = ElapsedMs(modeStart);
+    }
+#endif
     else if (advanceSimulation && m_appMode == AppMode::PhysicsTrackedVehicle)
     {
         m_gamepad.Poll();
@@ -1645,6 +1685,9 @@ void TankSandboxApp::DumpPerformanceReport(const Tank::App::PerformanceSummary& 
     {
     case AppMode::TopMenu: context.mode = "Top Menu"; break;
     case AppMode::MapEditor: context.mode = "Map Editor"; break;
+#ifdef TANK_ENABLE_FLUID
+    case AppMode::WaterTest: context.mode = "Water Tank Test"; break;
+#endif
     case AppMode::PhysicsBoxDrop:
         context.mode = "Box Drop"; context.paused = m_boxDropMode.Paused() ? "yes" : "no"; break;
     case AppMode::PhysicsTrackedVehicle:
@@ -2221,6 +2264,11 @@ void TankSandboxApp::DrawToolUi()
     case AppMode::PhysicsBoxDrop:
         m_boxDropMode.DrawUi(m_sceneRenderer, m_sceneRenderer.CpuFrameTimeMs());
         break;
+#ifdef TANK_ENABLE_FLUID
+    case AppMode::WaterTest:
+        m_waterTestMode.DrawUi(m_sceneRenderer);
+        break;
+#endif
     case AppMode::PhysicsTrackedVehicle:
         {
             const Tank::Input::GamepadState& gp = m_gamepad.State();
@@ -2312,6 +2360,12 @@ void TankSandboxApp::DrawTopMenuUi()
     {
         EnterBoxDropMode();
     }
+#ifdef TANK_ENABLE_FLUID
+    if (ImGui::Button("Water Tank Test"))
+        EnterWaterTest();
+    if (m_appMode == AppMode::TopMenu && !m_waterTestMode.Status().empty())
+        ImGui::TextUnformatted(m_waterTestMode.Status().c_str());
+#endif
     ImGui::SeparatorText("Tracked Vehicle Map");
     for (const Tank::Physics::MapDefinition& map :
          Tank::Physics::GetMapDefinitions())
@@ -2513,6 +2567,18 @@ void TankSandboxApp::EnterBoxDropMode()
     m_appMode = AppMode::PhysicsBoxDrop;
 }
 
+#ifdef TANK_ENABLE_FLUID
+void TankSandboxApp::EnterWaterTest()
+{
+    if (!m_waterTestMode.Enter(m_sceneRenderer, m_graphicsDevice, m_waterDepthPreset))
+        return;
+    ActivateOrbitCamera(m_waterTestMode.Scene(), {0, 0.14f, 0});
+    m_appMode = AppMode::WaterTest;
+    if (m_waterAutoPlay)
+        m_waterTestMode.Play();
+}
+#endif
+
 void TankSandboxApp::EnterTrackedVehicleMode()
 {
     ClearVehicleInputState();
@@ -2583,6 +2649,10 @@ Engine::CameraState* TankSandboxApp::ActiveCamera()
     {
     case AppMode::PhysicsBoxDrop:
         return m_boxDropMode.ActiveCamera();
+#ifdef TANK_ENABLE_FLUID
+    case AppMode::WaterTest:
+        return &m_waterTestMode.Scene().camera;
+#endif
     case AppMode::PhysicsTrackedVehicle:
         return m_trackedVehicleMode.ActiveCamera();
     case AppMode::TopMenu:
@@ -2599,6 +2669,10 @@ Engine::Scene* TankSandboxApp::ActiveScene()
     {
     case AppMode::PhysicsBoxDrop:
         return &m_boxDropMode.GetScene();
+#ifdef TANK_ENABLE_FLUID
+    case AppMode::WaterTest:
+        return &m_waterTestMode.Scene();
+#endif
     case AppMode::PhysicsTrackedVehicle:
         return &m_trackedVehicleMode.GetScene();
     case AppMode::TopMenu:

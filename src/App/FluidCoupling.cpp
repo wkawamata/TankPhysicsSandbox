@@ -6,15 +6,18 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace Tank::App
 {
     HRESULT FluidCoupling::Initialize(ID3D12Device& device, ID3D12CommandQueue& queue,
-        const RtFluid::PicSimulationSettings& settings, const std::array<double, 3>& origin) noexcept
+        const RtFluid::PicSimulationSettings& settings, const std::array<double, 3>& origin,
+        std::span<const RtFluid::PicParticleState> seed) noexcept
     {
         Microsoft::WRL::ComPtr<ID3D12Device> queueDevice;
         if (m_queue || queue.GetDesc().Type != D3D12_COMMAND_LIST_TYPE_DIRECT ||
             FAILED(queue.GetDevice(IID_PPV_ARGS(&queueDevice))) || queueDevice.Get() != &device ||
+            (!seed.empty() && seed.size() != settings.particleCount) ||
             settings.timeStep != FixedStep || settings.obstacle.type == RtFluid::PicObstacleType::None ||
             !std::ranges::all_of(origin, [](double position) { return std::isfinite(position); }))
             return E_INVALIDARG;
@@ -35,13 +38,35 @@ namespace Tank::App
         hr = m_commands->Close();
         if (FAILED(hr))
             return hr;
-        hr = m_simulation.Initialize(&device, settings);
+        auto configuration = settings;
+        configuration.externalParticleSeed = !seed.empty();
+        hr = m_simulation.Initialize(&device, configuration);
         if (FAILED(hr))
             return hr;
         hr = m_pressure.Initialize(device, *m_fence.Get());
         if (FAILED(hr))
             return hr;
 
+        if (!seed.empty())
+        {
+            auto desc = m_simulation.ParticleBuffer()->GetDesc();
+            desc.Flags = D3D12_RESOURCE_FLAG_NONE;
+            D3D12_HEAP_PROPERTIES heap{};
+            heap.Type = D3D12_HEAP_TYPE_UPLOAD;
+            heap.CreationNodeMask = 1;
+            heap.VisibleNodeMask = 1;
+            hr = device.CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
+                D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&m_seed));
+            if (FAILED(hr))
+                return hr;
+            const D3D12_RANGE noRead{};
+            void* mapped = nullptr;
+            hr = m_seed->Map(0, &noRead, &mapped);
+            if (FAILED(hr))
+                return hr;
+            std::memcpy(mapped, seed.data(), seed.size_bytes());
+            m_seed->Unmap(0, nullptr);
+        }
         m_faulted = false;
         return Reset();
     }
@@ -80,6 +105,17 @@ namespace Tank::App
         if (FAILED(hr))
             return hr;
         m_simulation.RecordReset(*m_commands.Get());
+        if (m_seed)
+        {
+            D3D12_RESOURCE_BARRIER barrier{};
+            barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+            barrier.Transition = {m_simulation.ParticleBuffer(), D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                                  D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_DEST};
+            m_commands->ResourceBarrier(1, &barrier);
+            m_commands->CopyResource(m_simulation.ParticleBuffer(), m_seed.Get());
+            std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
+            m_commands->ResourceBarrier(1, &barrier);
+        }
         const HRESULT submitted = Submit();
         if (SUCCEEDED(submitted))
         {
@@ -88,6 +124,12 @@ namespace Tank::App
             m_paused = true;
         }
         return submitted;
+    }
+
+    HRESULT FluidCoupling::Synchronize() noexcept
+    {
+        const HRESULT hr = Begin();
+        return FAILED(hr) ? hr : Submit();
     }
 
     HRESULT FluidCoupling::Tick(Physics::PhysicsWorld& world, JPH::BodyID body, bool singleStep) noexcept

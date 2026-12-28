@@ -9,6 +9,9 @@
 #include <d3d12sdklayers.h>
 
 #include "App/BoxDropMode.h"
+#ifdef TANK_ENABLE_FLUID
+#include "App/WaterTestMode.h"
+#endif
 #include "App/MapEditorMode.h"
 #include "App/CameraController.h"
 #include "App/GameViewport.h"
@@ -75,6 +78,9 @@ private:
     {
         TopMenu,
         PhysicsBoxDrop,
+#ifdef TANK_ENABLE_FLUID
+        WaterTest,
+#endif
         PhysicsTrackedVehicle,
         MapEditor,
     };
@@ -112,6 +118,9 @@ private:
     bool LoadAutoMap();
     void EnterTrackedVehicleMode();
     void EnterBoxDropMode();
+#ifdef TANK_ENABLE_FLUID
+    void EnterWaterTest();
+#endif
     void ActivateOrbitCamera(Engine::Scene& scene, const DirectX::XMFLOAT3& pivot);
     void ApplyActiveCameraScene();
     Engine::CameraState* ActiveCamera();
@@ -158,6 +167,11 @@ private:
 
     // Mode state
     BoxDropMode m_boxDropMode;
+#ifdef TANK_ENABLE_FLUID
+    Tank::App::WaterTestMode m_waterTestMode;
+    int m_waterDepthPreset = 2;
+    bool m_waterAutoPlay = false;
+#endif
     MapEditorMode m_mapEditorMode;
     Tank::Rendering::MapEditorScenePresenter m_mapEditorScenePresenter;
     TrackedVehicleMode m_trackedVehicleMode;
