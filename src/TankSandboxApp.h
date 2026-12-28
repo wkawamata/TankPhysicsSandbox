@@ -175,6 +175,8 @@ private:
     bool m_stageWaterCrossing = false;
     bool m_stageWaterProfile = false;
     bool m_stageWaterProfileDry = false;
+    enum class WideWaterDemo { None, River, Pond };
+    WideWaterDemo m_wideWaterDemo = WideWaterDemo::None;
     bool m_stageFoam = true;
     bool m_stageSplash = true;
     int m_stageWaterProfileStep = 0;

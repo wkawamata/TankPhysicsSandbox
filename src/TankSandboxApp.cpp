@@ -192,6 +192,8 @@ void TankSandboxApp::ParseCommandLineArgs(WCHAR* argv[], int argc)
             m_stageWaterProfileDry = arg == L"--stage-water-profile-dry";
             m_stageWaterCrossing = true;
         }
+        else if (arg == L"--stage-wide-river" || arg == L"--stage-wide-pond")
+            m_wideWaterDemo = arg == L"--stage-wide-river" ? WideWaterDemo::River : WideWaterDemo::Pond;
         else if (arg == L"--no-stage-foam")
             m_stageFoam = false;
         else if (arg == L"--no-stage-splash")
@@ -969,6 +971,9 @@ void TankSandboxApp::OnKeyDown(UINT8 key)
             m_appMode = AppMode::TopMenu;
             m_boxDropMode.Exit();
             m_trackedVehicleMode.Exit(m_sceneRenderer);
+#ifdef TANK_ENABLE_FLUID
+            m_sceneRenderer.EngineForDebugTools().SetWideWater(std::nullopt);
+#endif
             m_sceneRenderer.SetScene(Engine::Scene{});
         }
         else
@@ -1546,6 +1551,7 @@ void TankSandboxApp::OnIdle()
             m_stageWaterRendererFrame = checkpoints.front().frameId;
             float waterMs = 0;
             float splashMs = 0;
+            float wideMs = 0;
             for (const auto& pass : timing.gpu.passes)
             {
                 if (pass.name == "Water splat and thickness" || pass.name == "Water depth filter" ||
@@ -1553,9 +1559,11 @@ void TankSandboxApp::OnIdle()
                     waterMs += pass.ms;
                 else if (pass.name == "Water splash")
                     splashMs += pass.ms;
+                else if (pass.name == "Wide water")
+                    wideMs += pass.ms;
             }
-            std::fprintf(m_logFile, "[WATER RENDER] %llu,%.4f,%.4f,%.4f\n",
-                static_cast<unsigned long long>(m_stageWaterRendererFrame), timing.gpu.totalMs, waterMs, splashMs);
+            std::fprintf(m_logFile, "[WATER RENDER] %llu,%.4f,%.4f,%.4f,%.4f\n",
+                static_cast<unsigned long long>(m_stageWaterRendererFrame), timing.gpu.totalMs, waterMs, splashMs, wideMs);
         }
     }
 #endif
@@ -2709,7 +2717,11 @@ void TankSandboxApp::EnterWaterTest()
 void TankSandboxApp::EnterTrackedVehicleMode()
 {
 #ifdef TANK_ENABLE_FLUID
-    m_trackedVehicleMode.SetWaterGraphics(m_graphicsDevice, m_stageWaterProfile, m_stageWaterProfileDry);
+    auto& waterRenderer = m_sceneRenderer.EngineForDebugTools();
+    waterRenderer.SetWideWater(std::nullopt);
+    const bool wide = m_wideWaterDemo != WideWaterDemo::None &&
+        m_trackedVehicleMode.ActiveMapName() == "RiverCrossing";
+    m_trackedVehicleMode.SetWaterGraphics(m_graphicsDevice, m_stageWaterProfile, m_stageWaterProfileDry || wide);
     if (m_stageWaterProfileDry)
         m_sceneRenderer.SetRenderingPath(RtPbrSurveyEngine::RenderingPath::Deferred);
 #endif
@@ -2741,6 +2753,13 @@ void TankSandboxApp::EnterTrackedVehicleMode()
     ActivateOrbitCamera(m_trackedVehicleMode.GetScene(), { 0.0f, 0.8f, 0.0f });
     m_appMode = AppMode::PhysicsTrackedVehicle;
 #ifdef TANK_ENABLE_FLUID
+    if (wide)
+    {
+        const bool pond = m_wideWaterDemo == WideWaterDemo::Pond;
+        m_sceneRenderer.SetRenderingPath(RtPbrSurveyEngine::RenderingPath::Deferred);
+        waterRenderer.SetWideWater(Engine::WideWaterSurface{
+            {0, 0}, {5.5f, pond ? 8.5f : 10.0f}, 1.15f, pond ? 0.0f : 0.65f, pond});
+    }
     if (m_stageWaterProfile)
     {
         auto& engine = m_sceneRenderer.EngineForDebugTools();
@@ -2755,7 +2774,7 @@ void TankSandboxApp::EnterTrackedVehicleMode()
         if (m_logFile)
             std::fprintf(m_logFile, "[WATER PROFILE] viewport=%ux%u vsync=%s mode=%s\n",
                 m_windowInfo.width, m_windowInfo.height, engine.VSyncEnabled() ? "on" : "off",
-                m_stageWaterProfileDry ? "dry" : "water");
+                wide ? "wide" : (m_stageWaterProfileDry ? "dry" : "water"));
     }
 #endif
     if (m_cameraController.AutoLoad())
