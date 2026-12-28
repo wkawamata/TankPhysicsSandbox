@@ -12,6 +12,20 @@ namespace Tank::Physics
 
 namespace Tank::App
 {
+    struct FluidWaterStats
+    {
+        unsigned particles = 0;
+        unsigned retained = 0;
+        float highestY = 0;
+    };
+
+    struct PressureStepLimits
+    {
+        // Both positive enables the optional host-side feedback limits.
+        float linearAcceleration = 0;
+        float angularAcceleration = 0;
+    };
+
     // Synchronous reference for a scene that owns its world and DIRECT queue.
     // Call on the host thread at the fixed-step boundary.
     class FluidCoupling
@@ -23,8 +37,13 @@ namespace Tank::App
             const RtFluid::PicSimulationSettings& settings, const std::array<double, 3>& origin,
             std::span<const RtFluid::PicParticleState> seed = {}) noexcept;
         [[nodiscard]] HRESULT Reset() noexcept;
-        [[nodiscard]] HRESULT Tick(Physics::PhysicsWorld& world, JPH::BodyID body, bool singleStep = false) noexcept;
+        [[nodiscard]] HRESULT Tick(Physics::PhysicsWorld& world, JPH::BodyID body,
+            bool singleStep = false, PressureStepLimits limits = {}) noexcept;
         [[nodiscard]] HRESULT Synchronize() noexcept;
+        [[nodiscard]] HRESULT ReadWaterStats(FluidWaterStats& stats) noexcept;
+        const RtFluid::PicPressureImpulse& LastPressure() const noexcept { return m_lastPressure; }
+        const RtFluid::PicPressureImpulse& LastRawPressure() const noexcept { return m_lastRawPressure; }
+        float LastPressureScale() const noexcept { return m_lastPressureScale; }
         void RecordParticles(ID3D12GraphicsCommandList& commands, ID3D12Resource& particles,
             ID3D12Resource& args, UINT capacity) const noexcept
         {
@@ -45,6 +64,9 @@ namespace Tank::App
         Microsoft::WRL::ComPtr<ID3D12CommandAllocator> m_allocator;
         Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList> m_commands;
         Microsoft::WRL::ComPtr<ID3D12Resource> m_seed;
+        RtFluid::PicPressureImpulse m_lastPressure{};
+        RtFluid::PicPressureImpulse m_lastRawPressure{};
+        float m_lastPressureScale = 1;
         std::array<double, 3> m_origin{};
         std::uint64_t m_signal = 0;
         std::uint64_t m_generation = 0;

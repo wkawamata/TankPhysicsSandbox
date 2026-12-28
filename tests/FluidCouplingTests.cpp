@@ -66,6 +66,10 @@ int main()
         Tank::App::FluidCoupling fluid;
         Require(fluid.Initialize(*device.Get(), *queue.Get(), settings, origin) == S_OK, "Initialize Tank fluid");
         Require(fluid.ParticleBuffer() && fluid.TickCount() == 0, "Initial particle buffer");
+        Tank::App::FluidWaterStats initialWater;
+        Require(fluid.ReadWaterStats(initialWater) == S_OK && initialWater.particles == settings.particleCount &&
+            initialWater.retained == settings.particleCount && initialWater.highestY > 0,
+            "Initial water validation preserves every particle");
         Require(fluid.Tick(world, body) == S_FALSE && bodies.GetPosition(body) == position &&
             bodies.GetLinearVelocity(body) == velocity, "Pause leaves fluid and Jolt unchanged");
         Require(fluid.Tick(world, body, true) == S_OK && fluid.TickCount() == 1, "Paused single step");

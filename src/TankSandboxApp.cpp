@@ -184,6 +184,17 @@ void TankSandboxApp::ParseCommandLineArgs(WCHAR* argv[], int argc)
 #ifdef TANK_ENABLE_FLUID
         else if (arg == L"--water-play")
             m_waterAutoPlay = true;
+        else if (arg == L"--water-validate")
+            m_waterValidate = true;
+        else if (arg == L"--water-run" && i + 1 < argc)
+        {
+            const std::wstring preset(argv[++i]);
+            using Run = Tank::App::WaterTestMode::Run;
+            if (preset == L"straight") m_waterRun = Run::Straight;
+            else if (preset == L"turn") m_waterRun = Run::Turn;
+            else if (preset == L"fast") m_waterRun = Run::Fast;
+            else throw std::invalid_argument("--water-run requires straight, turn, or fast.");
+        }
         else if (arg == L"--water-depth" && i + 1 < argc)
         {
             const std::wstring value(argv[++i]);
@@ -1426,6 +1437,10 @@ void TankSandboxApp::OnIdle()
         m_autoFramesElapsed++;
         if (m_autoFramesElapsed >= m_autoCaptureFrameCount)
         {
+#ifdef TANK_ENABLE_FLUID
+            if (m_waterValidate && m_appMode == AppMode::WaterTest)
+                m_waterTestMode.Pause();
+#endif
             RequestScreenshot();
             m_autoCaptureFrameCount = 0;
         }
@@ -1434,7 +1449,12 @@ void TankSandboxApp::OnIdle()
     if (m_quitAfterCapture && m_autoCaptureFrameCount == 0 &&
         m_screenshotStatus.find("Saved: ") == 0)
     {
-        PostQuitMessage(0);
+#ifdef TANK_ENABLE_FLUID
+        if (m_waterValidate && m_appMode == AppMode::WaterTest)
+            PostQuitMessage(m_waterTestMode.WriteValidation(m_logFile) ? 0 : 1);
+        else
+#endif
+            PostQuitMessage(0);
     }
     if (m_rollCaptureEnabled &&
         m_rollCaptureRequestedFrames == m_rollCaptureFrameCount &&
@@ -2570,9 +2590,9 @@ void TankSandboxApp::EnterBoxDropMode()
 #ifdef TANK_ENABLE_FLUID
 void TankSandboxApp::EnterWaterTest()
 {
-    if (!m_waterTestMode.Enter(m_sceneRenderer, m_graphicsDevice, m_waterDepthPreset))
+    if (!m_waterTestMode.Enter(m_sceneRenderer, m_graphicsDevice, m_waterDepthPreset, m_waterRun))
         return;
-    ActivateOrbitCamera(m_waterTestMode.Scene(), {0, 0.14f, 0});
+    ActivateOrbitCamera(m_waterTestMode.Scene(), {0, 0.68f, 0});
     m_appMode = AppMode::WaterTest;
     if (m_waterAutoPlay)
         m_waterTestMode.Play();

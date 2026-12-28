@@ -3,6 +3,8 @@
 #include "Physics/PhysicsWorld.h"
 #include "RtFluid/Jolt/BodySnapshot.h"
 #include "RtFluid/Jolt/Hydrodynamics.h"
+#include <Jolt/Physics/Body/BodyLock.h>
+#include <Jolt/Physics/PhysicsSystem.h>
 
 #include <algorithm>
 #include <cmath>
@@ -18,7 +20,8 @@ namespace Tank::App
         if (m_queue || queue.GetDesc().Type != D3D12_COMMAND_LIST_TYPE_DIRECT ||
             FAILED(queue.GetDevice(IID_PPV_ARGS(&queueDevice))) || queueDevice.Get() != &device ||
             (!seed.empty() && seed.size() != settings.particleCount) ||
-            settings.timeStep != FixedStep || settings.obstacle.type == RtFluid::PicObstacleType::None ||
+            (settings.timeStep != FixedStep && settings.timeStep != FixedStep * 0.5f) ||
+            settings.obstacle.type == RtFluid::PicObstacleType::None ||
             !std::ranges::all_of(origin, [](double position) { return std::isfinite(position); }))
             return E_INVALIDARG;
 
@@ -121,6 +124,9 @@ namespace Tank::App
         {
             ++m_generation;
             m_tick = 0;
+            m_lastPressure = {};
+            m_lastRawPressure = {};
+            m_lastPressureScale = 1;
             m_paused = true;
         }
         return submitted;
@@ -132,7 +138,70 @@ namespace Tank::App
         return FAILED(hr) ? hr : Submit();
     }
 
-    HRESULT FluidCoupling::Tick(Physics::PhysicsWorld& world, JPH::BodyID body, bool singleStep) noexcept
+    HRESULT FluidCoupling::ReadWaterStats(FluidWaterStats& stats) noexcept
+    {
+        if (!m_queue || m_faulted)
+            return E_UNEXPECTED;
+        auto* source = m_simulation.ParticleBuffer();
+        auto desc = source->GetDesc();
+        desc.Flags = D3D12_RESOURCE_FLAG_NONE;
+        D3D12_HEAP_PROPERTIES heap{};
+        heap.Type = D3D12_HEAP_TYPE_READBACK;
+        heap.CreationNodeMask = 1;
+        heap.VisibleNodeMask = 1;
+        Microsoft::WRL::ComPtr<ID3D12Device> device;
+        HRESULT hr = source->GetDevice(IID_PPV_ARGS(&device));
+        if (FAILED(hr))
+            return hr;
+        Microsoft::WRL::ComPtr<ID3D12Resource> readback;
+        hr = device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
+            D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&readback));
+        if (FAILED(hr))
+            return hr;
+        hr = Begin();
+        if (FAILED(hr))
+            return hr;
+
+        D3D12_RESOURCE_BARRIER barrier{};
+        barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        barrier.Transition = {source, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                              D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE};
+        m_commands->ResourceBarrier(1, &barrier);
+        m_commands->CopyResource(readback.Get(), source);
+        std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
+        m_commands->ResourceBarrier(1, &barrier);
+        hr = Submit();
+        if (FAILED(hr))
+            return hr;
+
+        void* mapped = nullptr;
+        const D3D12_RANGE readRange{0, static_cast<SIZE_T>(desc.Width)};
+        hr = readback->Map(0, &readRange, &mapped);
+        if (FAILED(hr))
+            return hr;
+        stats = {};
+        stats.particles = m_simulation.Settings().particleCount;
+        const auto limits = m_simulation.Settings().Extent();
+        const auto* particles = static_cast<const RtFluid::PicParticleState*>(mapped);
+        for (unsigned i = 0; i < stats.particles; ++i)
+        {
+            const auto& p = particles[i];
+            bool inside = true;
+            for (unsigned axis = 0; axis < 3; ++axis)
+                inside &= p.position[axis] >= 0 && p.position[axis] <= limits[axis] && std::isfinite(p.velocity[axis]);
+            if (inside)
+            {
+                ++stats.retained;
+                stats.highestY = (std::max)(stats.highestY, p.position[1]);
+            }
+        }
+        const D3D12_RANGE noWrites{};
+        readback->Unmap(0, &noWrites);
+        return S_OK;
+    }
+
+    HRESULT FluidCoupling::Tick(Physics::PhysicsWorld& world, JPH::BodyID body,
+        bool singleStep, PressureStepLimits limits) noexcept
     {
         if (!m_queue || m_faulted)
             return E_UNEXPECTED;
@@ -167,14 +236,51 @@ namespace Tank::App
 
         RtFluid::PicPressureSample sample;
         hr = m_pressure.TryPop(sample);
-        if (hr != S_OK || sample.ticket.body != key || sample.ticket.tick != m_tick ||
-            !RtFluid::Jolt::ApplyPressureSample(physics, sample, m_generation))
+        if (hr != S_OK || sample.ticket.body != key || sample.ticket.tick != m_tick)
         {
             m_faulted = true;
             return FAILED(hr) ? hr : E_UNEXPECTED;
         }
 
-        world.Step(FixedStep);
+        const float dt = m_simulation.Settings().timeStep;
+        m_lastRawPressure = sample.impulse;
+        m_lastPressureScale = 1;
+        if (limits.linearAcceleration > 0 && limits.angularAcceleration > 0)
+        {
+            const auto vector = [](const auto& v) { return JPH::Vec3(v[0], v[1], v[2]); };
+            const auto linear = vector(sample.impulse.linear);
+            const auto aboutCom = vector(sample.impulse.angular) - vector(sample.ticket.centerOfMass).Cross(linear);
+            const JPH::BodyLockRead lock(physics.GetBodyLockInterface(), body);
+            if (!lock.Succeeded())
+            {
+                m_faulted = true;
+                return E_UNEXPECTED;
+            }
+            const auto& rigid = lock.GetBody();
+            const float dv = linear.Length() * rigid.GetMotionProperties()->GetInverseMass();
+            const float dw = rigid.GetInverseInertia().Multiply3x3(aboutCom).Length();
+            if (!std::isfinite(dv) || !std::isfinite(dw))
+            {
+                m_faulted = true;
+                return E_UNEXPECTED;
+            }
+            if (dv > limits.linearAcceleration * dt)
+                m_lastPressureScale = limits.linearAcceleration * dt / dv;
+            if (dw > limits.angularAcceleration * dt)
+                m_lastPressureScale = (std::min)(m_lastPressureScale, limits.angularAcceleration * dt / dw);
+            for (auto& value : sample.impulse.linear)
+                value *= m_lastPressureScale;
+            for (auto& value : sample.impulse.angular)
+                value *= m_lastPressureScale;
+        }
+        if (!RtFluid::Jolt::ApplyPressureSample(physics, sample, m_generation))
+        {
+            m_faulted = true;
+            return E_UNEXPECTED;
+        }
+
+        m_lastPressure = sample.impulse;
+        world.Step(dt);
         ++m_tick;
         return S_OK;
     }
