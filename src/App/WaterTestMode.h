@@ -29,6 +29,7 @@ namespace Tank::App
         JPH::BodyID m_body;
         UndoHistory m_history;
         std::string m_status;
+        size_t m_vehicleFirst = 0;
         unsigned m_ticks = 0;
         int m_depth = 2;
         RtPbrSurveyEngine::RenderingPath m_previousPath = RtPbrSurveyEngine::RenderingPath::Deferred;
