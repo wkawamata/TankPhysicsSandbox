@@ -25,6 +25,9 @@
 #include <optional>
 #include <windows.h>
 #include <Runtime/DebugLine.h>
+#ifdef TANK_ENABLE_FLUID
+#include "App/StageWater.h"
+#endif
 
 namespace Engine { struct CameraState; class Scene; }
 namespace RtPbrSurvey { class SceneRenderer; }
@@ -39,6 +42,12 @@ public:
 
     bool Enter(RtPbrSurvey::SceneRenderer& renderer);
     void Exit(RtPbrSurvey::SceneRenderer& renderer);
+#ifdef TANK_ENABLE_FLUID
+    void SetWaterGraphics(GraphicsDevice& graphics) { m_waterGraphics = &graphics; }
+    bool HasStageWater() const { return m_stageWater.Active(); }
+    bool ReportStageWater(FILE* log) { return m_stageWater.Report(log); }
+    void StopStageWater(RtPbrSurvey::SceneRenderer& renderer) { m_stageWater.Stop(renderer); }
+#endif
 
     void UpdateInput(
         const Tank::Input::GamepadState& gamepadState,
@@ -225,6 +234,11 @@ private:
     bool m_mapMarkersVisible = true;
     bool m_manifestMissingVisuals = false;
     bool m_tankVisualMaterialApplyPending = false;
+#ifdef TANK_ENABLE_FLUID
+    bool InitializeStageWater(RtPbrSurvey::SceneRenderer& renderer);
+    GraphicsDevice* m_waterGraphics = nullptr;
+    Tank::App::StageWater m_stageWater;
+#endif
     bool m_active = false;
     std::array<RtPbrSurvey::DebugLineHandle, 32> m_mortarRangeLines = {};
     std::vector<RtPbrSurvey::DebugLineHandle> m_assaultTracerLines;

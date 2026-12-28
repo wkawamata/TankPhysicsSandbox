@@ -184,6 +184,8 @@ void TankSandboxApp::ParseCommandLineArgs(WCHAR* argv[], int argc)
 #ifdef TANK_ENABLE_FLUID
         else if (arg == L"--water-play")
             m_waterAutoPlay = true;
+        else if (arg == L"--stage-water-crossing")
+            m_stageWaterCrossing = true;
         else if (arg == L"--water-validate")
             m_waterValidate = true;
         else if (arg == L"--water-run" && i + 1 < argc)
@@ -870,6 +872,9 @@ void TankSandboxApp::OnDestroy()
     if (m_appMode == AppMode::WaterTest)
         m_waterTestMode.Exit(m_sceneRenderer);
 #endif
+#ifdef TANK_ENABLE_FLUID
+    m_trackedVehicleMode.StopStageWater(m_sceneRenderer);
+#endif
     m_sceneRenderer.Shutdown();
     if (m_logFile)
     {
@@ -1307,6 +1312,14 @@ void TankSandboxApp::OnIdle()
             m_rollCaptureEnabled ? false : m_brake,
             m_assaultFire || m_debugAssaultFire,
             m_mortar);
+#ifdef TANK_ENABLE_FLUID
+        if (m_stageWaterCrossing && m_trackedVehicleMode.HasStageWater())
+        {
+            Tank::Physics::TankInput input;
+            input.throttle = 0.65f;
+            m_trackedVehicleMode.Test().SetInput(input);
+        }
+#endif
         const int previousStep = m_trackedVehicleMode.TestState().stepIndex;
         timing.Phase(CpuPhase::Input) += ElapsedMs(modeStart);
         const auto stepStart = PerformanceClock::now();
@@ -1440,6 +1453,9 @@ void TankSandboxApp::OnIdle()
 #ifdef TANK_ENABLE_FLUID
             if (m_waterValidate && m_appMode == AppMode::WaterTest)
                 m_waterTestMode.Pause();
+            else if (m_waterValidate && m_appMode == AppMode::PhysicsTrackedVehicle &&
+                m_trackedVehicleMode.HasStageWater())
+                m_trackedVehicleMode.Paused() = true;
 #endif
             RequestScreenshot();
             m_autoCaptureFrameCount = 0;
@@ -1452,6 +1468,14 @@ void TankSandboxApp::OnIdle()
 #ifdef TANK_ENABLE_FLUID
         if (m_waterValidate && m_appMode == AppMode::WaterTest)
             PostQuitMessage(m_waterTestMode.WriteValidation(m_logFile) ? 0 : 1);
+        else if (m_waterValidate && m_appMode == AppMode::PhysicsTrackedVehicle)
+        {
+            const auto position = m_trackedVehicleMode.TestState().bodyPosition;
+            if (m_logFile)
+                std::fprintf(m_logFile, "[STAGE WATER] map=%s hull=(%.3f, %.3f, %.3f)\n",
+                    m_trackedVehicleMode.ActiveMapName().c_str(), position.x, position.y, position.z);
+            PostQuitMessage(m_trackedVehicleMode.ReportStageWater(m_logFile) ? 0 : 1);
+        }
         else
 #endif
             PostQuitMessage(0);
@@ -1783,6 +1807,13 @@ void TankSandboxApp::DumpPerformanceReport(const Tank::App::PerformanceSummary& 
 
 void TankSandboxApp::PrepareGameViewport()
 {
+#ifdef TANK_ENABLE_FLUID
+    if (m_stageWaterCrossing && m_appMode == AppMode::PhysicsTrackedVehicle && m_trackedVehicleMode.HasStageWater())
+    {
+        m_sceneRenderer.SetSceneViewport(0, 0, 0, 0);
+        return;
+    }
+#endif
     if (m_appMode == AppMode::PhysicsTrackedVehicle && m_gameViewport.enabled)
     {
         const auto rect = Tank::App::ResolveGameViewport(m_gameViewport, m_windowInfo.width, m_windowInfo.height);
@@ -2601,6 +2632,9 @@ void TankSandboxApp::EnterWaterTest()
 
 void TankSandboxApp::EnterTrackedVehicleMode()
 {
+#ifdef TANK_ENABLE_FLUID
+    m_trackedVehicleMode.SetWaterGraphics(m_graphicsDevice);
+#endif
     ClearVehicleInputState();
     m_peakCpuFrameTimeMs = 0.0f;
     m_cpuFrameTimeSamples.fill(0.0f);
@@ -2632,6 +2666,14 @@ void TankSandboxApp::EnterTrackedVehicleMode()
     {
         LoadCameraSettings();
     }
+#ifdef TANK_ENABLE_FLUID
+    if (m_stageWaterCrossing && m_trackedVehicleMode.HasStageWater())
+    {
+        m_cameraController.SetFollowEnabled(true);
+        m_cameraController.SetFollowDistance(22.0f);
+        m_cameraController.SetFollowYawOffsetDegrees(45.0f);
+    }
+#endif
 }
 
 void TankSandboxApp::ActivateOrbitCamera(Engine::Scene& scene, const XMFLOAT3& pivot)

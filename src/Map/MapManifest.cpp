@@ -157,6 +157,24 @@ namespace Tank::Map
                 Require(playable->is_boolean(), "playable must be a boolean");
                 loaded.playable = playable->get<bool>();
             }
+            if (const auto water = json.find("water"); water != json.end())
+            {
+                WaterArea area;
+                area.origin = water->at("origin").get<decltype(area.origin)>();
+                const auto counts = water->at("cells").get<std::array<int, 3>>();
+                area.spacing = water->at("spacing").get<float>();
+                area.surfaceY = water->at("surfaceY").get<float>();
+                Require(std::all_of(counts.begin(), counts.end(),
+                    [](int n) { return n >= 4 && n <= 64; }), "Water cell counts must be in [4,64]");
+                for (unsigned i = 0; i < 3; ++i)
+                    area.cells[i] = static_cast<unsigned>(counts[i]);
+                Require(std::all_of(area.origin.begin(), area.origin.end(),
+                    [](float n) { return std::isfinite(n); }) &&
+                    area.spacing >= 0.005f && area.spacing <= 0.25f &&
+                    area.surfaceY > area.origin[1] && area.surfaceY < area.origin[1] + area.cells[1] * area.spacing,
+                    "Water level and spacing must fit the water grid");
+                loaded.water = area;
+            }
             loaded.playerSpawn = ReadTransform(json.at("playerSpawn"));
             loaded.playerSpawnParentId = json.at("playerSpawn").value("parentId", std::string("root"));
             std::set<std::string> ids;
@@ -346,6 +364,12 @@ namespace Tank::Map
                 { "startPoints", Json::array() },
                 { "nodeInfo", Json::object() }
             };
+            if (manifest.water)
+            {
+                const auto& area = *manifest.water;
+                json["water"] = {{"origin", area.origin}, {"cells", area.cells},
+                                 {"spacing", area.spacing}, {"surfaceY", area.surfaceY}};
+            }
             if (!manifest.name.empty())
             {
                 Require(IsValidMapName(manifest.name, error), error);

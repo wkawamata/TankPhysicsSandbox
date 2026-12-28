@@ -104,11 +104,20 @@ namespace Tank::Map
         Transform transform;
     };
 
+    struct WaterArea
+    {
+        std::array<float, 3> origin{};
+        std::array<unsigned, 3> cells{64, 24, 48};
+        float spacing = 0.25f;
+        float surfaceY = 1.0f;
+    };
+
     struct Manifest
     {
         // Empty only for legacy manifests; MapName falls back to the folder name.
         std::string name;
         bool playable = true;
+        std::optional<WaterArea> water;
         Transform playerSpawn = { { 0.0f, 2.0f, 0.0f }, {} };
         std::vector<Instance> instances;
         std::vector<ClearArea> clearAreas;

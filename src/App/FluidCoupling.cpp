@@ -1,6 +1,7 @@
 #include "App/FluidCoupling.h"
 
 #include "Physics/PhysicsWorld.h"
+#include "Physics/TankCollisionProfile.h"
 #include "RtFluid/Jolt/BodySnapshot.h"
 #include "RtFluid/Jolt/Hydrodynamics.h"
 #include <Jolt/Physics/Body/BodyLock.h>
@@ -14,12 +15,14 @@ namespace Tank::App
 {
     HRESULT FluidCoupling::Initialize(ID3D12Device& device, ID3D12CommandQueue& queue,
         const RtFluid::PicSimulationSettings& settings, const std::array<double, 3>& origin,
-        std::span<const RtFluid::PicParticleState> seed) noexcept
+        std::span<const RtFluid::PicParticleState> seed, std::span<const float> terrain) noexcept
     {
         Microsoft::WRL::ComPtr<ID3D12Device> queueDevice;
         if (m_queue || queue.GetDesc().Type != D3D12_COMMAND_LIST_TYPE_DIRECT ||
             FAILED(queue.GetDevice(IID_PPV_ARGS(&queueDevice))) || queueDevice.Get() != &device ||
             (!seed.empty() && seed.size() != settings.particleCount) ||
+            (settings.terrainHeightfield != !terrain.empty()) ||
+            (!terrain.empty() && terrain.size() != size_t(settings.cells[0] + 1) * (settings.cells[2] + 1)) ||
             (settings.timeStep != FixedStep && settings.timeStep != FixedStep * 0.5f) ||
             settings.obstacle.type == RtFluid::PicObstacleType::None ||
             !std::ranges::all_of(origin, [](double position) { return std::isfinite(position); }))
@@ -43,7 +46,46 @@ namespace Tank::App
             return hr;
         auto configuration = settings;
         configuration.externalParticleSeed = !seed.empty();
-        hr = m_simulation.Initialize(&device, configuration);
+        Microsoft::WRL::ComPtr<ID3D12Resource> heightBuffer;
+        if (!terrain.empty())
+        {
+            D3D12_RESOURCE_DESC desc{};
+            desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+            desc.Width = terrain.size_bytes();
+            desc.Height = desc.DepthOrArraySize = desc.MipLevels = desc.SampleDesc.Count = 1;
+            desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+            D3D12_HEAP_PROPERTIES heap{};
+            heap.CreationNodeMask = heap.VisibleNodeMask = 1;
+            heap.Type = D3D12_HEAP_TYPE_UPLOAD;
+            Microsoft::WRL::ComPtr<ID3D12Resource> source;
+            hr = device.CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
+                D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&source));
+            if (FAILED(hr)) return hr;
+            const D3D12_RANGE noRead{};
+            void* mapped = nullptr;
+            hr = source->Map(0, &noRead, &mapped);
+            if (FAILED(hr)) return hr;
+            std::memcpy(mapped, terrain.data(), terrain.size_bytes());
+            source->Unmap(0, nullptr);
+            heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+            desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+            hr = device.CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
+                D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&heightBuffer));
+            if (FAILED(hr)) return hr;
+            m_faulted = false;
+            hr = Begin();
+            if (FAILED(hr)) return hr;
+            m_commands->CopyResource(heightBuffer.Get(), source.Get());
+            D3D12_RESOURCE_BARRIER barrier{};
+            barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+            barrier.Transition = {heightBuffer.Get(), D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS};
+            m_commands->ResourceBarrier(1, &barrier);
+            hr = Submit();
+            if (FAILED(hr)) return hr;
+            m_faulted = true;
+        }
+        hr = m_simulation.Initialize(&device, configuration, heightBuffer.Get());
         if (FAILED(hr))
             return hr;
         hr = m_pressure.Initialize(device, *m_fence.Get());
@@ -200,8 +242,23 @@ namespace Tank::App
         return S_OK;
     }
 
+    HRESULT FluidCoupling::TickTerrain(Physics::PhysicsWorld& world) noexcept
+    {
+        const HRESULT hr = Begin();
+        if (FAILED(hr)) return hr;
+        m_simulation.RecordTerrainStep(*m_commands.Get());
+        const HRESULT result = Submit();
+        if (FAILED(result)) return result;
+        m_lastPressure = {};
+        m_lastRawPressure = {};
+        m_lastPressureScale = 1;
+        world.Step(m_simulation.Settings().timeStep);
+        ++m_tick;
+        return S_OK;
+    }
+
     HRESULT FluidCoupling::Tick(Physics::PhysicsWorld& world, JPH::BodyID body,
-        bool singleStep, PressureStepLimits limits) noexcept
+        bool singleStep, PressureStepLimits limits, const Physics::TankShapeSettings* proxy) noexcept
     {
         if (!m_queue || m_faulted)
             return E_UNEXPECTED;
@@ -215,8 +272,23 @@ namespace Tank::App
         HRESULT hr = Begin();
         if (FAILED(hr))
             return hr;
-        if (!m_simulation.RecordMovingStep(*m_commands.Get(), RtFluid::Jolt::ToObstacleMotion(*snapshot),
-            false, m_pressure.Output()))
+        auto motion = RtFluid::Jolt::ToObstacleMotion(*snapshot);
+        if (proxy)
+        {
+            const auto& q = snapshot->rotation;
+            const JPH::Quat bodyRotation(q[0], q[1], q[2], q[3]);
+            const auto& p = proxy->localPosition;
+            const auto offset = bodyRotation * JPH::Vec3(p.x, p.y, p.z);
+            for (unsigned axis = 0; axis < 3; ++axis)
+                motion.center[axis] += offset[axis];
+
+            const auto& e = proxy->localRotationDegrees;
+            constexpr float radiansPerDegree = JPH::JPH_PI / 180.0f;
+            const JPH::Quat rotation = bodyRotation * JPH::Quat::sEulerAngles(
+                radiansPerDegree * JPH::Vec3(e.x, e.y, e.z));
+            motion.rotation = {rotation.GetX(), rotation.GetY(), rotation.GetZ(), rotation.GetW()};
+        }
+        if (!m_simulation.RecordMovingStep(*m_commands.Get(), motion, false, m_pressure.Output()))
         {
             hr = m_commands->Close();
             m_faulted = FAILED(hr);

@@ -8,6 +8,7 @@
 namespace Tank::Physics
 {
     class PhysicsWorld;
+    struct TankShapeSettings;
 }
 
 namespace Tank::App
@@ -35,11 +36,12 @@ namespace Tank::App
 
         [[nodiscard]] HRESULT Initialize(ID3D12Device& device, ID3D12CommandQueue& queue,
             const RtFluid::PicSimulationSettings& settings, const std::array<double, 3>& origin,
-            std::span<const RtFluid::PicParticleState> seed = {}) noexcept;
+            std::span<const RtFluid::PicParticleState> seed = {}, std::span<const float> terrain = {}) noexcept;
         [[nodiscard]] HRESULT Reset() noexcept;
         [[nodiscard]] HRESULT Tick(Physics::PhysicsWorld& world, JPH::BodyID body,
-            bool singleStep = false, PressureStepLimits limits = {}) noexcept;
+            bool singleStep = false, PressureStepLimits limits = {}, const Physics::TankShapeSettings* proxy = nullptr) noexcept;
         [[nodiscard]] HRESULT Synchronize() noexcept;
+        [[nodiscard]] HRESULT TickTerrain(Physics::PhysicsWorld& world) noexcept;
         [[nodiscard]] HRESULT ReadWaterStats(FluidWaterStats& stats) noexcept;
         const RtFluid::PicPressureImpulse& LastPressure() const noexcept { return m_lastPressure; }
         const RtFluid::PicPressureImpulse& LastRawPressure() const noexcept { return m_lastRawPressure; }
@@ -47,7 +49,10 @@ namespace Tank::App
         void RecordParticles(ID3D12GraphicsCommandList& commands, ID3D12Resource& particles,
             ID3D12Resource& args, UINT capacity) const noexcept
         {
-            m_simulation.RecordRenderOutput(commands, particles, args, capacity);
+            const auto extent = m_simulation.Settings().Extent();
+            m_simulation.RecordRenderOutput(commands, particles, args, capacity, RtFluid::PicDisplay::Particles,
+                {}, {}, {}, {float(m_origin[0]) + extent[0] * 0.5f, float(m_origin[1]),
+                             float(m_origin[2]) + extent[2] * 0.5f});
         }
         void SetPaused(bool paused) noexcept { m_paused = paused; }
         [[nodiscard]] std::uint64_t TickCount() const noexcept { return m_tick; }

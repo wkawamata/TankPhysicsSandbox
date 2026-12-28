@@ -300,8 +300,33 @@ float TrackedVehicleMode::NormalizeRawGamepadAxis(
     return std::copysign(std::min(magnitude, 1.0f), normalized);
 }
 
+#ifdef TANK_ENABLE_FLUID
+bool TrackedVehicleMode::InitializeStageWater(RtPbrSurvey::SceneRenderer& renderer)
+{
+    m_stageWater.Stop(renderer);
+    if (!m_manifestMap || !m_manifestMap->water)
+        return true;
+    const auto& settings = m_test.Settings();
+    auto hull = settings.collisionProfile.movementShape;
+    // The movement collider can deliberately extend beyond the physical track geometry.
+    // Limit the displaced cross section to the chassis dimensions.
+    hull.sizeMeters.x = (std::min)(hull.sizeMeters.x, settings.chassisWidthM);
+    hull.sizeMeters.z = (std::min)(hull.sizeMeters.z, settings.chassisLengthM);
+    if (!m_waterGraphics || !Tank::Physics::IsValidTankShape(hull))
+    {
+        m_mapLoadStatus = "Stage water requires a valid vehicle hull and the graphics host.";
+        return false;
+    }
+    return m_stageWater.Start(*m_waterGraphics, renderer, *m_manifestMap->water, m_manifestHitMeshes,
+        hull, m_mapLoadStatus);
+}
+#endif
+
 bool TrackedVehicleMode::Enter(RtPbrSurvey::SceneRenderer& renderer)
 {
+#ifdef TANK_ENABLE_FLUID
+    m_stageWater.Stop(renderer);
+#endif
     m_mapHitMeshOverlayInstances.clear();
     m_mapVisualNodes.clear();
     m_mapVisualInstances.clear();
@@ -409,12 +434,19 @@ bool TrackedVehicleMode::Enter(RtPbrSurvey::SceneRenderer& renderer)
     renderer.ReloadSceneResources(scene);
     renderer.SetDisplayInstanceCount(static_cast<int>(scene.instances.size()));
 
+#ifdef TANK_ENABLE_FLUID
+    if (!InitializeStageWater(renderer))
+        return false;
+#endif
     m_active = true;
     return true;
 }
 
 void TrackedVehicleMode::Exit(RtPbrSurvey::SceneRenderer& renderer)
 {
+#ifdef TANK_ENABLE_FLUID
+    m_stageWater.Stop(renderer);
+#endif
     m_settingsUndo.Clear();
     for (const auto handle : m_assaultTracerLines) renderer.RemoveDebugLine(handle);
     m_assaultTracerLines.clear();
@@ -842,7 +874,22 @@ void TrackedVehicleMode::Step(
         const auto physicsStart = std::chrono::steady_clock::now();
         const auto beforeStep = m_test.State();
         m_test.SetEnemySimulationSettings(m_enemyEditor.simulation);
-        m_test.Step(kPhysicsFixedDt);
+#ifdef TANK_ENABLE_FLUID
+        if (m_stageWater.Active())
+        {
+            m_test.Step(kPhysicsFixedDt, [this](auto& world, auto body, float dt)
+            {
+                return m_stageWater.Step(world, body, dt);
+            });
+            if (m_stageWater.Failed())
+            {
+                m_paused = true;
+                m_mapLoadStatus = "Stage water step failed.";
+            }
+        }
+        else
+#endif
+            m_test.Step(kPhysicsFixedDt);
         if (beforeStep.respawnCount != m_test.State().respawnCount)
             if (auto* camera = ActiveCamera()) cameraController.OnTankTeleported(beforeStep, m_test.State(), *camera);
         const Tank::Physics::TrackedVehicleTestState& state = m_test.State();
@@ -934,6 +981,9 @@ void TrackedVehicleMode::Reset(
     RtPbrSurvey::SceneRenderer& renderer,
     Tank::App::CameraController& cameraController)
 {
+#ifdef TANK_ENABLE_FLUID
+    m_stageWater.Stop(renderer);
+#endif
     const Tank::Physics::TrackedVehicleTestState previousState = m_test.State();
     Engine::CameraState* camera = ActiveCamera();
     const std::vector<Tank::Physics::MapPrimitive> mapPrimitives = m_manifestMap ?
@@ -968,6 +1018,10 @@ void TrackedVehicleMode::Reset(
     m_clearedAreaName.clear();
     m_clearedAreaIndex.reset();
     UpdateClearCondition();
+#ifdef TANK_ENABLE_FLUID
+    if (!InitializeStageWater(renderer))
+        m_paused = true;
+#endif
     if (camera != nullptr)
     {
         cameraController.OnTankTeleported(previousState, m_test.State(), *camera);

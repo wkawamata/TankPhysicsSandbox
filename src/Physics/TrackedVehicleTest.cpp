@@ -1345,7 +1345,7 @@ namespace Tank::Physics
         return m_impl->controller.ApplyRecoilImpulse(impulseNewtonSeconds);
     }
 
-    TrackedVehicleTestState TrackedVehicleTest::Step(float deltaTimeSeconds)
+    TrackedVehicleTestState TrackedVehicleTest::Step(float deltaTimeSeconds, const WorldStep& worldStep)
     {
         if (m_impl == nullptr)
         {
@@ -1439,7 +1439,8 @@ namespace Tank::Physics
         }
         AdvanceEnemyNavigation(deltaTimeSeconds);
         m_impl->controller.PreStep();
-        m_impl->world.Step(deltaTimeSeconds);
+        if (!worldStep || !worldStep(m_impl->world, m_impl->controller.BodyId(), deltaTimeSeconds))
+            m_impl->world.Step(deltaTimeSeconds);
         m_impl->controller.PostStep(deltaTimeSeconds);
         for (auto& driver : m_impl->navigationDrivers)
             if (driver.physical)

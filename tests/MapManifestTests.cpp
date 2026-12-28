@@ -513,6 +513,19 @@ int main()
         Check(DeserializeManifest(legacyArea.dump(), loaded, error) && loaded.clearAreas[0].center[0] == 3 &&
             loaded.clearAreas[0].size[2] == 4 && loaded.clearAreas[0].rotationDegrees[1] == 0,
             "Legacy Center/Size regions preserve dimensions with zero rotation");
+        Check(!loaded.water, "Legacy manifests omit water");
+        Manifest river;
+        river.water = WaterArea{{-8, 0, -4}, {64, 16, 32}, 0.25f, 1.15f};
+        Check(SerializeManifest(river, renamedJson, error) && DeserializeManifest(renamedJson, loaded, error) &&
+            loaded.water && loaded.water->origin == river.water->origin && loaded.water->cells == river.water->cells &&
+            loaded.water->spacing == river.water->spacing && loaded.water->surfaceY == river.water->surfaceY,
+            "Persist the optional water volume in world coordinates");
+        auto invalidWater = nlohmann::json::parse(renamedJson);
+        invalidWater["water"]["cells"][0] = 65;
+        Check(!DeserializeManifest(invalidWater.dump(), loaded, error) && loaded.water && loaded.water->cells[0] == 64,
+            "Reject invalid water grid size without replacing the loaded map");
+        river.water->surfaceY = 5;
+        Check(!SerializeManifest(river, renamedJson, error), "Reject a water surface above the volume");
         std::cout << "PASS MapManifest\n";
         return 0;
     }

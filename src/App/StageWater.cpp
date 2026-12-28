@@ -1,0 +1,214 @@
+#include "App/StageWater.h"
+
+#include "Physics/PhysicsWorld.h"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <utility>
+
+namespace Tank::App
+{
+    namespace
+    {
+        std::vector<float> RasterizeBed(const Map::WaterArea& area, std::span<const Map::HitTriangleMesh> meshes)
+        {
+            const unsigned stride = area.cells[0] + 1;
+            std::vector heights(size_t(stride) * (area.cells[2] + 1), -std::numeric_limits<float>::infinity());
+            for (const auto& mesh : meshes)
+            {
+                if (mesh.breakable || mesh.gate)
+                    continue;
+                for (const auto& indices : mesh.triangles)
+                {
+                    const auto& a = mesh.vertices[indices[0]];
+                    const auto& b = mesh.vertices[indices[1]];
+                    const auto& c = mesh.vertices[indices[2]];
+                    const float inverseArea = (b[0]-a[0])*(c[2]-a[2]) - (b[2]-a[2])*(c[0]-a[0]);
+                    if (std::abs(inverseArea) <= 1e-7f)
+                        continue;
+                    const auto node = [&](float value, unsigned axis)
+                    {
+                        return std::clamp((value - area.origin[axis]) / area.spacing,
+                                          0.0f, float(area.cells[axis]));
+                    };
+                    const unsigned firstX = unsigned(std::floor(node((std::min)({a[0], b[0], c[0]}), 0)));
+                    const unsigned lastX = unsigned(std::ceil(node((std::max)({a[0], b[0], c[0]}), 0)));
+                    const unsigned firstZ = unsigned(std::floor(node((std::min)({a[2], b[2], c[2]}), 2)));
+                    const unsigned lastZ = unsigned(std::ceil(node((std::max)({a[2], b[2], c[2]}), 2)));
+                    for (unsigned z = firstZ; z <= lastZ; ++z)
+                        for (unsigned x = firstX; x <= lastX; ++x)
+                        {
+                            const float px = area.origin[0] + x*area.spacing - a[0];
+                            const float pz = area.origin[2] + z*area.spacing - a[2];
+                            const float u = (px*(c[2]-a[2]) - pz*(c[0]-a[0])) / inverseArea;
+                            const float v = ((b[0]-a[0])*pz - (b[2]-a[2])*px) / inverseArea;
+                            if (u >= -1e-5f && v >= -1e-5f && u+v <= 1.00001f)
+                            {
+                                auto& h = heights[size_t(z)*stride+x];
+                                h = (std::max)(h, a[1] + u*(b[1]-a[1]) + v*(c[1]-a[1]) - area.origin[1]);
+                            }
+                        }
+                }
+            }
+            return heights;
+        }
+
+        std::vector<RtFluid::PicParticleState> SeedBed(const Map::WaterArea& area, std::span<const float> heights)
+        {
+            const unsigned stride = area.cells[0] + 1;
+            const float spacing = area.spacing * 0.5f;
+            const float top = area.surfaceY - area.origin[1];
+            std::vector<RtFluid::PicParticleState> seeds;
+            for (unsigned z = 0; z < 2 * area.cells[2]; ++z)
+                for (unsigned x = 0; x < 2 * area.cells[0]; ++x)
+                {
+                    const unsigned bottom = (z / 2) * stride + x / 2;
+                    const float ax = (x % 2 + 0.5f) * 0.5f, az = (z % 2 + 0.5f) * 0.5f;
+                    const float bed = (std::max)(0.0f, std::lerp(std::lerp(heights[bottom], heights[bottom+1], ax),
+                        std::lerp(heights[bottom+stride], heights[bottom+stride+1], ax), az));
+                    for (float y = bed + 0.5f*spacing; y < top; y += spacing)
+                    {
+                        seeds.push_back({{(x+0.5f)*spacing, y, (z+0.5f)*spacing}, 0, {}, 0});
+                        if (seeds.size() > 262144)
+                            return seeds;
+                    }
+                }
+            return seeds;
+        }
+    }
+
+    bool StageWater::Start(GraphicsDevice& graphics, RtPbrSurvey::SceneRenderer& renderer,
+        const Map::WaterArea& area, std::span<const Map::HitTriangleMesh> meshes,
+        const Physics::TankShapeSettings& hull, std::string& error)
+    {
+        Stop(renderer);
+        const auto heights = RasterizeBed(area, meshes);
+        if (!std::ranges::all_of(heights, [](float v) { return std::isfinite(v); }))
+        {
+            error = "Water grid requires hit-mesh ground at every XZ node.";
+            return false;
+        }
+        const auto seeds = SeedBed(area, heights);
+        if (seeds.empty() || seeds.size() > 262144)
+        {
+            error = "Water grid has no wet samples or exceeds the particle limit.";
+            return false;
+        }
+
+        RtFluid::PicSimulationSettings settings;
+        settings.cells = area.cells;
+        settings.cellSpacing = area.spacing;
+        settings.minimumSubsteps = 6;
+        settings.timeStep = FluidCoupling::FixedStep;
+        settings.transfer = RtFluid::PicTransfer::Flip;
+        settings.flipRatio = 0.8f;
+        settings.terrainHeightfield = true;
+        settings.particleCount = static_cast<unsigned>(seeds.size());
+        m_extent = settings.Extent();
+        m_origin = {area.origin[0], area.origin[1], area.origin[2]};
+        m_initialLevel = area.surfaceY;
+        m_hull = hull;
+        const std::array<float, 3> hullHalfExtent{0.5f * hull.sizeMeters.x, 0.5f * hull.sizeMeters.y,
+            0.5f * hull.sizeMeters.z};
+        settings.obstacle = {RtFluid::PicObstacleType::Box,
+            {m_extent[0]*0.5f, m_extent[1]*0.5f, m_extent[2]*0.5f}, hullHalfExtent};
+        auto fluid = std::make_unique<FluidCoupling>();
+        if (FAILED(fluid->Initialize(*graphics.Device(), *graphics.CommandQueue(), settings, m_origin, seeds, heights)))
+        {
+            error = "Could not initialize the stage water solver.";
+            return false;
+        }
+        fluid->SetPaused(false);
+        m_fluid = std::move(fluid);
+        m_fixedTicks = m_bodyTicks = m_wetTicks = m_fixedAfterWet = 0;
+        m_peakForce = 0;
+        m_failed = false;
+        m_changed = true;
+        m_previous = renderer.GetRenderingPath();
+        renderer.SetRenderingPath(RtPbrSurveyEngine::RenderingPath::Deferred);
+        auto& engine = renderer.EngineForDebugTools();
+        RtPbrSurvey::ParticleSystemSettings particles;
+        particles.enabled = true;
+        particles.capacity = settings.particleCount;
+        renderer.SetParticleSystem(particles);
+        engine.SetParticleGpuProducer([this](ID3D12GraphicsCommandList& cmd,
+            ID3D12Resource& output, ID3D12Resource& args, UINT capacity)
+        {
+            m_fluid->RecordParticles(cmd, output, args, capacity);
+        });
+        engine.SetFluidGpuProducers([this](ID3D12GraphicsCommandList&) { return std::exchange(m_changed, false); }, {});
+        Engine::WaterMeshSettings water;
+        water.extent = m_extent;
+        for (unsigned axis = 0; axis < 3; ++axis)
+            water.offset[axis] = -float(m_origin[axis]);
+        water.splatRadius = 0.6f * area.spacing;
+        engine.SetWaterMeshSettings(water);
+        engine.SetWaterSurfaceEnabled(true);
+        return true;
+    }
+
+    void StageWater::Stop(RtPbrSurvey::SceneRenderer& renderer)
+    {
+        if (!m_fluid)
+            return;
+        auto& engine = renderer.EngineForDebugTools();
+        engine.SetWaterSurfaceEnabled(false);
+        engine.SetFluidGpuProducers({}, {});
+        engine.SetParticleGpuProducer({});
+        renderer.SetParticleSystem({});
+        renderer.SetRenderingPath(m_previous);
+        (void)m_fluid->Synchronize();
+        m_fluid.reset();
+    }
+
+    bool StageWater::Step(Physics::PhysicsWorld& world, std::uint32_t key, float seconds)
+    {
+        if (!m_fluid || m_failed || std::abs(seconds - FluidCoupling::FixedStep) > 1e-6f)
+            return false;
+        const JPH::BodyID body(key);
+        // The solver validates the predicted oriented hull bounds and wall speed.
+        // Coarse cells can produce force spikes near the sloped bed. Preserve track
+        // traction while the pressure magnitude remains uncalibrated.
+        constexpr PressureStepLimits stageFeedback{2.0f, 1.0f};
+        HRESULT hr = m_fluid->Tick(world, body, false, stageFeedback, &m_hull);
+        if (hr == S_OK)
+        {
+            ++m_bodyTicks;
+            const auto& j = m_fluid->LastPressure().linear;
+            const float force = std::hypot(j[0], j[1], j[2]) / seconds;
+            m_peakForce = (std::max)(m_peakForce, force);
+            m_wetTicks += force >= 50.0f;
+        }
+        else if (hr == E_INVALIDARG)
+            hr = S_FALSE;
+        if (hr == S_FALSE)
+        {
+            hr = m_fluid->TickTerrain(world);
+            if (hr == S_OK)
+            {
+                ++m_fixedTicks;
+                m_fixedAfterWet += m_wetTicks != 0;
+            }
+        }
+        m_changed |= hr == S_OK;
+        m_failed |= FAILED(hr);
+        return hr == S_OK;
+    }
+
+    bool StageWater::Report(FILE* log)
+    {
+        if (!m_fluid || !log)
+            return false;
+        FluidWaterStats stats;
+        const bool read = SUCCEEDED(m_fluid->ReadWaterStats(stats));
+        const bool pass = read && !m_failed && stats.retained == stats.particles && m_fixedTicks > 0 &&
+            m_wetTicks > 0 && m_fixedAfterWet > 0;
+        std::fprintf(log, "[STAGE WATER] %s fixed=%u coupled=%u wet=%u afterWet=%u "
+                          "peakForce=%.1f particles=%u/%u maxY=%.3f initialLevel=%.3f\n",
+            pass ? "PASS" : "FAIL", m_fixedTicks, m_bodyTicks, m_wetTicks, m_fixedAfterWet,
+            m_peakForce, stats.retained, stats.particles, stats.highestY + m_origin[1], m_initialLevel);
+        std::fflush(log);
+        return pass;
+    }
+}

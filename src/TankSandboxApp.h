@@ -172,6 +172,7 @@ private:
     int m_waterDepthPreset = 2;
     bool m_waterAutoPlay = false;
     bool m_waterValidate = false;
+    bool m_stageWaterCrossing = false;
     Tank::App::WaterTestMode::Run m_waterRun = Tank::App::WaterTestMode::Run::Straight;
 #endif
     MapEditorMode m_mapEditorMode;
