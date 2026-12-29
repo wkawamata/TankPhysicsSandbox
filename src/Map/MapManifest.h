@@ -112,12 +112,27 @@ namespace Tank::Map
         float surfaceY = 1.0f;
     };
 
+    enum class WideWaterShape { Rectangle, Ellipse };
+
+    struct WideWaterArea
+    {
+        std::string id;
+        WideWaterShape shape = WideWaterShape::Rectangle;
+        std::array<float, 2> centerXZ{};
+        std::array<float, 2> halfSizeXZ{1.0f, 1.0f};
+        float surfaceY = 0.0f;
+        float flowZ = 0.0f;
+        bool operator==(const WideWaterArea&) const = default;
+    };
+
     struct Manifest
     {
         // Empty only for legacy manifests; MapName falls back to the folder name.
         std::string name;
         bool playable = true;
         std::optional<WaterArea> water;
+        std::vector<WideWaterArea> wideWater;
+        std::string defaultWideWater;
         Transform playerSpawn = { { 0.0f, 2.0f, 0.0f }, {} };
         std::vector<Instance> instances;
         std::vector<ClearArea> clearAreas;

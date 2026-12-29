@@ -208,6 +208,13 @@ void TankSandboxApp::ParseCommandLineArgs(WCHAR* argv[], int argc)
             m_widePicInlet = true;
             m_widePicOutlet = true;
         }
+        else if (arg == L"--wide-water")
+        {
+            if (i + 1 >= argc) throw std::invalid_argument("--wide-water requires a surface ID");
+            const auto utf8 = std::filesystem::path(argv[++i]).u8string();
+            m_requestedWideWater.assign(utf8.begin(), utf8.end());
+            if (m_requestedWideWater.empty()) throw std::invalid_argument("--wide-water requires a surface ID");
+        }
         else if (arg == L"--no-wide-waves")
             m_wideWavesEnabled = false;
         else if (arg == L"--no-stage-foam")
@@ -2745,33 +2752,54 @@ void TankSandboxApp::UpdateWideWater()
         surface.waves = {};
         surface.outletWave = false;
         m_outletWaveSent = m_outletWaveReached = false;
-        m_wideWasWet = false;
+        m_wideLastContact = -1.0f;
         m_widePassedPicBounds = false;
     }
     surface.time = state.timeSeconds;
+    const auto* manifest = m_trackedVehicleMode.ManifestMap();
+    const auto* patch = manifest && manifest->water ? &*manifest->water : nullptr;
+    const float patchMinZ = patch ? patch->origin[2] : 0.0f;
+    const float patchMaxZ = patch ? patchMinZ + patch->spacing * patch->cells[2] : 0.0f;
+    const float patchCenterX = patch ? patch->origin[0] + 0.5f * patch->spacing * patch->cells[0] : 0.0f;
     for (unsigned i = 0; i < surface.waves.size(); ++i)
         if (surface.waves[i].amplitude > 0)
             surface.waves[i].age = surface.time - m_wideWaveStart[i];
 
     if (m_wideWavesEnabled)
     {
-        const auto& pos = state.bodyPosition;
-        const float x = (pos.x - surface.center[0]) / surface.halfSize[0];
-        const float z = (pos.z - surface.center[1]) / surface.halfSize[1];
-        const bool inside = surface.ellipse ? x * x + z * z < 1 : std::abs(x) < 1 && std::abs(z) < 1;
-        // RiverCrossing's authored bed is level in Z, with one ramp at each bank.
-        const float bed = 0.5f + std::clamp((std::abs(pos.x) - 2.0f) * 0.24f, 0.0f, 1.2f);
-        const bool wet = inside && surface.level - bed > 0.045f && pos.y < surface.level + 1.6f;
+        float sourceX = 0;
+        float sourceZ = 0;
+        unsigned contacts = 0;
+        for (int i = 0; i < state.wheelCount; ++i)
+        {
+            const auto& wheel = state.wheels[i];
+            if (!wheel.hasContact || wheel.contactPosition.y > surface.level - 0.045f)
+                continue;
+            const float x = (wheel.contactPosition.x - surface.center[0]) / surface.halfSize[0];
+            const float z = (wheel.contactPosition.z - surface.center[1]) / surface.halfSize[1];
+            if (surface.ellipse ? x * x + z * z < 1 : std::abs(x) < 1 && std::abs(z) < 1)
+            {
+                sourceX += wheel.contactPosition.x;
+                sourceZ += wheel.contactPosition.z;
+                ++contacts;
+            }
+        }
+        const bool wet = contacts > 0;
+        if (wet)
+        {
+            sourceX /= contacts;
+            sourceZ /= contacts;
+        }
         const float speed = std::hypot(state.linearVelocity.x, state.linearVelocity.z);
         const auto emit = [&](unsigned slot)
         {
-            surface.waves[slot] = {{pos.x, pos.z}, 0.0f, std::clamp(speed * 0.034f, 0.05f, 0.22f)};
+            surface.waves[slot] = {{sourceX, sourceZ}, 0.0f, std::clamp(speed * 0.034f, 0.05f, 0.22f)};
             m_wideWaveStart[slot] = surface.time;
             if (m_logFile)
                 std::fprintf(m_logFile, "[WIDE WAVE] source=%u step=%d x=%.3f z=%.3f amplitude=%.3f\n",
-                    slot, state.stepIndex, pos.x, pos.z, surface.waves[slot].amplitude);
+                    slot, state.stepIndex, sourceX, sourceZ, surface.waves[slot].amplitude);
         };
-        if (wet && !m_wideWasWet)
+        if (wet && (m_wideLastContact < 0 || surface.time - m_wideLastContact > 0.5f))
         {
             if (!surface.outletWave)
                 surface.waves[1] = {};
@@ -2783,33 +2811,34 @@ void TankSandboxApp::UpdateWideWater()
         {
             emit(1);
         }
-        m_wideWasWet = wet;
+        if (wet)
+            m_wideLastContact = surface.time;
 
         const auto& first = surface.waves.front();
-        const float reach = std::abs(first.center[1]) + first.age * Engine::WideWaterSurface::WaveSpeed;
-        if (first.amplitude > 0 && reach > 4.0f && !m_widePassedPicBounds)
+        const float reach = first.center[1] + first.age * Engine::WideWaterSurface::WaveSpeed;
+        if (patch && first.amplitude > 0 && reach > patchMaxZ && !m_widePassedPicBounds)
         {
             if (m_logFile)
                 std::fprintf(m_logFile, "[WIDE WAVE] past-pic step=%d reach-z=%.3f\n", state.stepIndex, reach);
             m_widePassedPicBounds = true;
         }
     }
-    if (m_widePicInlet && surface.overlayPic)
+    if (patch && m_widePicInlet && surface.overlayPic)
     {
         // Sample the same finite wave fronts as the surface shader at the
         // negative-Z edge of the authored PIC volume.
-        constexpr float inletZ = -4.0f;
-        constexpr float meanDepth = 0.65f;
+        const float meanDepth = std::max(0.1f, surface.level - patch->origin[1]);
         float heightDelta = 0;
         float flowDelta = 0;
-        for (float x : {-1.0f, 0.0f, 1.0f})
+        const float spread = std::min(1.0f, patch->spacing * patch->cells[0] * 0.25f);
+        for (float x : {patchCenterX - spread, patchCenterX, patchCenterX + spread})
         {
             for (unsigned i = 0; i < surface.waves.size(); ++i)
             {
                 const auto& wave = surface.waves[i];
                 if ((i == 1 && surface.outletWave) || wave.amplitude <= 0)
                     continue;
-                const float dz = inletZ - wave.center[1];
+                const float dz = patchMinZ - wave.center[1];
                 const float distance = std::hypot(x - wave.center[0], dz);
                 const float delta = distance - Engine::WideWaterSurface::WaveSpeed * wave.age;
                 const float u = delta / 0.85f;
@@ -2824,14 +2853,14 @@ void TankSandboxApp::UpdateWideWater()
                     dz / (3 * std::max(distance, 0.05f));
             }
         }
-        const RtFluid::PicInletTarget inlet{surface.level + heightDelta,
+        const RtFluid::PicInletTarget inlet{surface.level - patch->origin[1] + heightDelta,
             std::clamp(surface.flowSpeed + flowDelta, -1.0f, 1.0f)};
         m_trackedVehicleMode.SetWaterInlet(inlet);
         if (m_logFile && state.stepIndex % 5 == 0)
             std::fprintf(m_logFile, "[PIC INLET] step=%d height=%.4f flow-z=%.4f\n",
                 state.stepIndex, inlet.height, inlet.flowZ);
     }
-    if (m_widePicOutlet && surface.overlayPic)
+    if (patch && m_widePicOutlet && surface.overlayPic)
     {
         const auto& water = m_trackedVehicleMode.Water();
         if (const auto sample = water.LastOutlet())
@@ -2839,13 +2868,13 @@ void TankSandboxApp::UpdateWideWater()
             if (m_logFile)
                 std::fprintf(m_logFile, "[PIC OUTLET] step=%d height=%.4f speed=%.4f samples=%.0f\n",
                     state.stepIndex, sample->height, sample->outwardSpeed, sample->samples);
-            const float rise = sample->height - surface.level;
+            const float rise = patch->origin[1] + sample->height - surface.level;
             if (!m_outletWaveSent && water.HasWetContact() && sample->samples >= 8 &&
                 rise > 0.012f && sample->outwardSpeed > 0.025f)
             {
-                constexpr float outletZ = 4.0f;
+                const float outletZ = patchMaxZ;
                 const float amplitude = std::clamp(0.65f * rise + 0.1f * sample->outwardSpeed, 0.04f, 0.22f);
-                surface.waves[1] = {{0.0f, outletZ}, 0, amplitude};
+                surface.waves[1] = {{patchCenterX, outletZ}, 0, amplitude};
                 m_wideWaveStart[1] = surface.time;
                 surface.outletWave = m_outletWaveSent = true;
                 if (m_logFile)
@@ -2871,12 +2900,41 @@ void TankSandboxApp::EnterTrackedVehicleMode()
 #ifdef TANK_ENABLE_FLUID
     auto& waterRenderer = m_sceneRenderer.EngineForDebugTools();
     m_wideSurface.reset();
-    m_wideWasWet = m_widePassedPicBounds = false;
+    m_wideLastContact = -1.0f;
+    m_widePassedPicBounds = false;
     m_outletWaveSent = m_outletWaveReached = false;
     waterRenderer.SetWideWater(std::nullopt);
-    const bool wide = m_wideWaterDemo != WideWaterDemo::None &&
-        m_trackedVehicleMode.ActiveMapName() == "RiverCrossing";
+    const auto* manifest = m_trackedVehicleMode.ManifestMap();
+    const auto* patch = manifest && manifest->water ? &*manifest->water : nullptr;
+    const bool explicitSelection = !m_requestedWideWater.empty() || m_wideWaterDemo != WideWaterDemo::None;
+    const Tank::Map::WideWaterArea* area = nullptr;
+    if (manifest)
+    {
+        std::string id = m_requestedWideWater;
+        if (id.empty() && m_wideWaterDemo == WideWaterDemo::Pond)
+            id = "pond";
+        else if (id.empty() && m_wideWaterDemo != WideWaterDemo::None)
+            id = "river";
+        else if (id.empty() && !m_stageWaterProfileDry)
+            id = manifest->defaultWideWater;
+
+        const auto found = std::ranges::find(manifest->wideWater, id, &Tank::Map::WideWaterArea::id);
+        if (found != manifest->wideWater.end())
+            area = &*found;
+    }
+    if (explicitSelection && !area)
+    {
+        m_customMapStatus = "The selected map has no matching wide water surface.";
+        return;
+    }
+
+    const bool wide = area != nullptr;
     const bool hybrid = wide && m_wideWaterDemo == WideWaterDemo::Hybrid && !m_stageWaterProfileDry;
+    if (hybrid && (!patch || std::abs(area->surfaceY - patch->surfaceY) > 0.001f))
+    {
+        m_customMapStatus = "Hybrid water requires a local PIC volume at the same surface level.";
+        return;
+    }
     m_trackedVehicleMode.SetWaterGraphics(m_graphicsDevice, m_stageWaterProfile,
         m_stageWaterProfileDry || (wide && !hybrid), hybrid && m_adaptivePic, hybrid && m_widePicOutlet);
     if (m_stageWaterProfileDry)
@@ -2912,15 +2970,18 @@ void TankSandboxApp::EnterTrackedVehicleMode()
 #ifdef TANK_ENABLE_FLUID
     if (wide)
     {
-        const bool pond = m_wideWaterDemo == WideWaterDemo::Pond;
         m_sceneRenderer.SetRenderingPath(RtPbrSurveyEngine::RenderingPath::Deferred);
-        m_wideSurface = Engine::WideWaterSurface{
-            {0, 0}, {5.5f, pond ? 8.5f : 10.0f}, 1.15f, pond ? 0.0f : 0.65f, pond};
+        m_wideSurface = Engine::WideWaterSurface{area->centerXZ, area->halfSizeXZ, area->surfaceY,
+            area->flowZ, area->shape == Tank::Map::WideWaterShape::Ellipse};
         m_wideSurface->overlayPic = hybrid;
         if (hybrid && m_widePicInlet)
-            m_trackedVehicleMode.SetWaterInlet({m_wideSurface->level, m_wideSurface->flowSpeed});
+            m_trackedVehicleMode.SetWaterInlet({m_wideSurface->level - patch->origin[1], m_wideSurface->flowSpeed});
         waterRenderer.SetWideWater(m_wideSurface);
     }
+    if (m_logFile && area)
+        std::fprintf(m_logFile, "[WIDE WATER] id=%s shape=%s center=(%.2f,%.2f) half=(%.2f,%.2f) level=%.3f flow-z=%.3f\n",
+            area->id.c_str(), area->shape == Tank::Map::WideWaterShape::Ellipse ? "ellipse" : "rectangle",
+            area->centerXZ[0], area->centerXZ[1], area->halfSizeXZ[0], area->halfSizeXZ[1], area->surfaceY, area->flowZ);
     if (m_stageWaterProfile)
     {
         auto& engine = m_sceneRenderer.EngineForDebugTools();

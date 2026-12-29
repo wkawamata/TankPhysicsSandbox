@@ -27,6 +27,24 @@
     "spacing": 0.25,
     "surfaceY": 1.15
   },
+  "wideWater": [
+    {
+      "id": "river",
+      "shape": "rectangle",
+      "centerXZ": [0, 0],
+      "halfSizeXZ": [5.5, 10],
+      "surfaceY": 1.15,
+      "flowZ": 0.65
+    },
+    {
+      "id": "pond",
+      "shape": "ellipse",
+      "centerXZ": [0, 0],
+      "halfSizeXZ": [5.5, 8.5],
+      "surfaceY": 1.15,
+      "flowZ": 0
+    }
+  ],
   "instances": [
     {
       "id": "riverbed",

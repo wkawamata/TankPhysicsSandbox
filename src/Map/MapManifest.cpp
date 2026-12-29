@@ -40,6 +40,26 @@ namespace Tank::Map
             return result;
         }
 
+        void RequireValidWideWater(const Manifest& manifest)
+        {
+            std::set<std::string> ids;
+            for (const auto& area : manifest.wideWater)
+            {
+                Require(!area.id.empty() && ids.insert(area.id).second, "Wide water IDs must be nonempty and unique");
+                Require(area.shape == WideWaterShape::Rectangle || area.shape == WideWaterShape::Ellipse,
+                    "Wide water shape must be rectangle or ellipse");
+                for (unsigned axis = 0; axis < 2; ++axis)
+                    Require(std::isfinite(area.centerXZ[axis]) && area.halfSizeXZ[axis] > 0 &&
+                        std::isfinite(area.centerXZ[axis] + area.halfSizeXZ[axis]) &&
+                        std::isfinite(area.centerXZ[axis] - area.halfSizeXZ[axis]),
+                        "Wide water requires a finite center and positive half size");
+                Require(std::isfinite(area.surfaceY) && std::isfinite(area.flowZ),
+                    "Wide water level and flow must be finite");
+            }
+            Require(manifest.defaultWideWater.empty() || ids.contains(manifest.defaultWideWater),
+                "defaultWideWater must name an existing wideWater entry");
+        }
+
         std::array<float, 3> ReadScale(const Json& value)
         {
             std::array<float, 3> result{};
@@ -175,6 +195,28 @@ namespace Tank::Map
                     "Water level and spacing must fit the water grid");
                 loaded.water = area;
             }
+            if (const auto list = json.find("wideWater"); list != json.end())
+            {
+                Require(list->is_array(), "wideWater must be an array");
+                for (const auto& entry : *list)
+                {
+                    WideWaterArea area;
+                    area.id = entry.at("id").get<std::string>();
+                    const auto shape = entry.at("shape").get<std::string>();
+                    Require(shape == "rectangle" || shape == "ellipse", "Wide water shape must be rectangle or ellipse");
+                    area.shape = shape == "ellipse" ? WideWaterShape::Ellipse : WideWaterShape::Rectangle;
+                    for (const auto* field : {"centerXZ", "halfSizeXZ"})
+                        Require(entry.at(field).is_array() && entry.at(field).size() == 2,
+                            std::string(field) + " must contain XZ");
+                    area.centerXZ = entry.at("centerXZ").get<decltype(area.centerXZ)>();
+                    area.halfSizeXZ = entry.at("halfSizeXZ").get<decltype(area.halfSizeXZ)>();
+                    area.surfaceY = entry.at("surfaceY").get<float>();
+                    area.flowZ = entry.value("flowZ", 0.0f);
+                    loaded.wideWater.push_back(std::move(area));
+                }
+            }
+            loaded.defaultWideWater = json.value("defaultWideWater", std::string{});
+            RequireValidWideWater(loaded);
             loaded.playerSpawn = ReadTransform(json.at("playerSpawn"));
             loaded.playerSpawnParentId = json.at("playerSpawn").value("parentId", std::string("root"));
             std::set<std::string> ids;
@@ -370,6 +412,17 @@ namespace Tank::Map
                 json["water"] = {{"origin", area.origin}, {"cells", area.cells},
                                  {"spacing", area.spacing}, {"surfaceY", area.surfaceY}};
             }
+            RequireValidWideWater(manifest);
+            if (!manifest.wideWater.empty())
+            {
+                auto& list = json["wideWater"] = Json::array();
+                for (const auto& area : manifest.wideWater)
+                    list.push_back({{"id", area.id}, {"shape", area.shape == WideWaterShape::Ellipse ? "ellipse" : "rectangle"},
+                                    {"centerXZ", area.centerXZ}, {"halfSizeXZ", area.halfSizeXZ},
+                                    {"surfaceY", area.surfaceY}, {"flowZ", area.flowZ}});
+            }
+            if (!manifest.defaultWideWater.empty())
+                json["defaultWideWater"] = manifest.defaultWideWater;
             if (!manifest.name.empty())
             {
                 Require(IsValidMapName(manifest.name, error), error);

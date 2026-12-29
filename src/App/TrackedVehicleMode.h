@@ -125,6 +125,7 @@ public:
     bool& MapVisualMeshes() { return m_mapVisualMeshes; }
     bool& MapMarkersVisible() { return m_mapMarkersVisible; }
     bool HasManifestMap() const { return m_manifestMap.has_value(); }
+    const Tank::Map::Manifest* ManifestMap() const { return m_manifestMap ? &*m_manifestMap : nullptr; }
     bool ManifestMissingVisuals() const { return m_manifestMissingVisuals; }
     bool& TrackShoeDisplay() { return m_visualSettings.showDummyTrackShoes; }
     bool& ShowTrackProxies() { return m_showTrackProxies; }

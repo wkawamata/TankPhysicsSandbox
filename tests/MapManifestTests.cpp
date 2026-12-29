@@ -526,6 +526,22 @@ int main()
             "Reject invalid water grid size without replacing the loaded map");
         river.water->surfaceY = 5;
         Check(!SerializeManifest(river, renamedJson, error), "Reject a water surface above the volume");
+        Manifest scenic;
+        scenic.wideWater = {{"river", WideWaterShape::Rectangle, {0, 2}, {6, 10}, 1.15f, 0.65f},
+                            {"pond", WideWaterShape::Ellipse, {3, 6}, {2, 4}, 0.9f, 0}};
+        scenic.defaultWideWater = "pond";
+        Check(SerializeManifest(scenic, renamedJson, error) && DeserializeManifest(renamedJson, loaded, error) &&
+            loaded.wideWater == scenic.wideWater && loaded.defaultWideWater == "pond",
+            "Persist named planar water regions with independent flow and default");
+        auto invalidWideWater = nlohmann::json::parse(renamedJson);
+        invalidWideWater["wideWater"][0]["halfSizeXZ"][0] = 0;
+        Check(!DeserializeManifest(invalidWideWater.dump(), loaded, error) && loaded.defaultWideWater == "pond",
+            "Reject invalid water footprint without overwriting the map");
+        scenic.defaultWideWater = "missing";
+        Check(!SerializeManifest(scenic, renamedJson, error), "Reject unknown default water region");
+        scenic.defaultWideWater.clear();
+        scenic.wideWater[1].id = scenic.wideWater[0].id;
+        Check(!SerializeManifest(scenic, renamedJson, error), "Reject duplicate water region names");
         std::cout << "PASS MapManifest\n";
         return 0;
     }
