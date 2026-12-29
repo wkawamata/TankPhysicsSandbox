@@ -2315,6 +2315,7 @@ void TankSandboxApp::DrawToolUi()
                     !ImGuizmo::IsUsingAny() && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel) &&
                     ImGui::IsKeyPressed(ImGuiKey_F, false)) m_mapEditorMode.RequestFocusSelected();
             }
+            m_mapEditorMode.DrawWideWaterOutline(m_mapEditorScenePresenter.GetScene().camera);
             m_mapEditorMode.DrawPlacementGizmo(m_mapEditorScenePresenter.GetScene().camera,
                 m_windowInfo.aspectRatio);
             if (m_mapEditorMode.PlacementGizmoCapturesMouse())

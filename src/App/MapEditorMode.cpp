@@ -21,6 +21,7 @@
 #include <stdexcept>
 #include <algorithm>
 #include <system_error>
+#include <cmath>
 #include <imgui.h>
 #include <imgui_stdlib.h>
 
@@ -1276,9 +1277,80 @@ bool MapEditorMode::Execute(HWND__* owner)
     return false;
 }
 
+void MapEditorMode::DrawWideWaterOutline(const Engine::CameraState& camera) const
+{
+    if (!m_map.IsOpen() || !m_wideWaterPanelOpen || m_wideWaterSelectedId.empty()) return;
+    const auto& area = m_wideWaterDraft;
+    if (!std::isfinite(area.surfaceY) ||
+        !std::isfinite(area.centerXZ[0]) || !std::isfinite(area.centerXZ[1]) ||
+        !std::isfinite(area.halfSizeXZ[0]) || !std::isfinite(area.halfSizeXZ[1]) ||
+        area.halfSizeXZ[0] <= 0.0f || area.halfSizeXZ[1] <= 0.0f) return;
+
+    using namespace DirectX;
+    const auto* viewport = ImGui::GetMainViewport();
+    if (viewport->Size.x <= 0.0f || viewport->Size.y <= 0.0f) return;
+    const auto viewProjection = Engine::CreateCameraViewMatrix(camera) *
+        Engine::CreateCameraProjectionMatrix(camera, viewport->Size.x / viewport->Size.y);
+    const auto project = [&](float x, float z)
+    {
+        return XMVector4Transform(XMVectorSet(area.centerXZ[0] + x * area.halfSizeXZ[0], area.surfaceY,
+            area.centerXZ[1] + z * area.halfSizeXZ[1], 1.0f), viewProjection);
+    };
+    const auto toScreen = [&](FXMVECTOR p)
+    {
+        const float w = XMVectorGetW(p);
+        return ImVec2(viewport->Pos.x + (0.5f + 0.5f * XMVectorGetX(p) / w) * viewport->Size.x,
+            viewport->Pos.y + (0.5f - 0.5f * XMVectorGetY(p) / w) * viewport->Size.y);
+    };
+    auto* drawList = ImGui::GetBackgroundDrawList();
+    const auto drawSegment = [&](FXMVECTOR start, FXMVECTOR end)
+    {
+        XMFLOAT4 a, b;
+        XMStoreFloat4(&a, start);
+        XMStoreFloat4(&b, end);
+        // Clip in homogeneous coordinates before dividing by W.
+        const std::array first{a.w + a.x, a.w - a.x, a.w + a.y, a.w - a.y, a.z, a.w - a.z};
+        const std::array last{b.w + b.x, b.w - b.x, b.w + b.y, b.w - b.y, b.z, b.w - b.z};
+        float minT = 0.0f, maxT = 1.0f;
+        for (size_t plane = 0; plane < first.size(); ++plane)
+        {
+            const float from = first[plane], to = last[plane];
+            if (!std::isfinite(from) || !std::isfinite(to) || (from < 0.0f && to < 0.0f)) return;
+            if (from < 0.0f) minT = std::max(minT, from / (from - to));
+            if (to < 0.0f) maxT = std::min(maxT, from / (from - to));
+        }
+        if (minT > maxT) return;
+        const auto clippedStart = XMVectorLerp(start, end, minT);
+        const auto clippedEnd = XMVectorLerp(start, end, maxT);
+        if (XMVectorGetW(clippedStart) <= 0.0f || XMVectorGetW(clippedEnd) <= 0.0f) return;
+        drawList->AddLine(toScreen(clippedStart), toScreen(clippedEnd), IM_COL32(65, 215, 255, 255), 2.0f);
+    };
+    if (area.shape == Tank::Map::WideWaterShape::Ellipse)
+    {
+        constexpr int segmentCount = 64;
+        const auto first = project(1.0f, 0.0f);
+        auto previous = first;
+        for (int segment = 1; segment < segmentCount; ++segment)
+        {
+            const float angle = XM_2PI * static_cast<float>(segment) / segmentCount;
+            const auto point = project(std::cos(angle), std::sin(angle));
+            drawSegment(previous, point);
+            previous = point;
+        }
+        drawSegment(previous, first);
+        return;
+    }
+    const XMVECTOR corners[] = {
+        project(-1.0f, -1.0f), project(1.0f, -1.0f), project(1.0f, 1.0f), project(-1.0f, 1.0f)
+    };
+    for (int edge = 0; edge < 4; ++edge)
+        drawSegment(corners[edge], corners[(edge + 1) % 4]);
+}
+
 void MapEditorMode::DrawWideWaterSettings()
 {
-    if (!ImGui::CollapsingHeader("Wide Water")) return;
+    m_wideWaterPanelOpen = ImGui::CollapsingHeader("Wide Water");
+    if (!m_wideWaterPanelOpen) return;
 
     using Tank::Map::WideWaterShape;
     const auto& map = m_map.Document();
