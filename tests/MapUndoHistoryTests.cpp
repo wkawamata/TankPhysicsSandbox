@@ -162,9 +162,56 @@ int RunTests()
     return 0;
 }
 
-int main()
+void TestWideRiverEditing(const std::filesystem::path& source)
 {
-    try { return RunTests(); }
+    using namespace Tank::Map;
+    TestFolder folder;
+    std::filesystem::copy_file(source, folder.path / "Manifest.json");
+    MapFolder map;
+    std::string error;
+    Check(map.Open(folder.path, error), "Open the shipped Wide River map");
+    const auto original = map.Document();
+    Check(original.terrain.has_value() && original.defaultWideWater == "river" &&
+        original.wideWater.size() == 1, "Wide River exposes editable terrain and river settings");
+
+    auto riverbed = original;
+    Check(SculptTerrain(*riverbed.terrain, {0.0f, 0.0f}, 6.0f, -0.5f), "Edit Wide River riverbed");
+    auto river = riverbed;
+    river.wideWater.front().flowZ = 0.4f;
+    river.wideWater.front().surfaceY = 0.9f;
+
+    Tank::App::UndoHistory history;
+    Tank::App::ManifestUndoEdit edit;
+    const auto apply = [&](const Manifest& state)
+    {
+        Check(map.SetManifest(state, error), "Apply the Wide River edit");
+    };
+    apply(riverbed);
+    edit.Update(original, riverbed, 0, history, apply, "Lower riverbed");
+    apply(river);
+    edit.Update(riverbed, river, 0, history, apply, "Change water settings");
+    history.Undo();
+    Check(map.Document().wideWater == original.wideWater && map.Document().terrain == riverbed.terrain,
+        "Undo only the Wide River water edit");
+    history.Undo();
+    Check(!map.IsDirty() && map.Document().terrain == original.terrain, "Undo the riverbed edit");
+    history.Redo();
+    history.Redo();
+    Check(map.IsDirty() && map.Save(error), "Save edited Wide River");
+
+    MapFolder reopened;
+    Check(reopened.Open(folder.path, error) && reopened.Document().terrain == river.terrain &&
+        reopened.Document().wideWater == river.wideWater && reopened.Document().defaultWideWater == "river",
+        "Reopen Wide River with both edits and its default water intact");
+}
+
+int wmain(int argc, wchar_t** argv)
+{
+    try
+    {
+        if (argc > 1) TestWideRiverEditing(argv[1]);
+        return RunTests();
+    }
     catch (const std::exception& exception)
     {
         std::cerr << exception.what() << '\n';

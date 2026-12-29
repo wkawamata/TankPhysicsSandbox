@@ -456,7 +456,8 @@ if(BUILD_TESTING)
     if(MSVC)
         target_compile_options(MapUndoHistoryTests PRIVATE /W4 /permissive- /utf-8)
     endif()
-    add_test(NAME TankApp.MapUndoHistory COMMAND MapUndoHistoryTests)
+    add_test(NAME TankApp.MapUndoHistory COMMAND MapUndoHistoryTests
+        "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Map/WideRiver/Manifest.json")
 
     add_executable(LogTests tests/LogTests.cpp)
     target_link_libraries(LogTests PRIVATE TankDiagnostics)
