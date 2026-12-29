@@ -27,6 +27,23 @@ int main()
     using Json = nlohmann::json;
     try
     {
+        TerrainPatch patch;
+        Check(SculptTerrain(patch, {0.0f, 0.0f}, 2.0f, 1.0f), "Raise local terrain");
+        constexpr auto midpoint = TerrainPatch::SampleCount * 16 + 16;
+        Check(patch.heights[midpoint] == 1.0f && patch.heights[midpoint + 1] == 0.5f &&
+            patch.heights[midpoint + 2] == 0.0f, "Terrain brush falloff is bounded");
+        Check(SculptTerrain(patch, {0.0f, 0.0f}, 1.0f, -0.25f) &&
+            patch.heights[midpoint] == 0.75f, "Lower local terrain");
+        const auto mesh = BuildTerrainMesh(patch);
+        Check(mesh.vertices[midpoint][1] == 0.75f && mesh.triangles.size() == 2048,
+            "Terrain mesh includes the edited elevations");
+        Manifest terrainMap, restoredTerrain;
+        terrainMap.terrain = patch;
+        std::string terrainJson, terrainError;
+        Check(SerializeManifest(terrainMap, terrainJson, terrainError) &&
+            DeserializeManifest(terrainJson, restoredTerrain, terrainError) &&
+            restoredTerrain.terrain == terrainMap.terrain, "Terrain survives saving and loading");
+
         Manifest source;
         source.playerSpawn = { { 3.0f, 2.5f, -4.0f }, { 10.0f, 90.0f, -15.0f } };
         source.instances = {

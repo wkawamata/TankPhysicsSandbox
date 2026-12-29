@@ -1375,6 +1375,66 @@ void MapEditorMode::DrawWideWaterOutline(const Engine::CameraState& camera) cons
         drawSegment(corners[edge], corners[(edge + 1) % 4], outlineColor);
 }
 
+void MapEditorMode::DrawTerrainSettings()
+{
+    if (!ImGui::CollapsingHeader("Terrain")) return;
+    const auto& map = m_map.Document();
+    if (!map.terrain)
+    {
+        if (ImGui::Button("Add Flat Terrain"))
+        {
+            const auto before = map;
+            auto after = before;
+            after.terrain.emplace();
+            CommitManifestEdit(before, after, "Add terrain");
+        }
+        return;
+    }
+
+    auto patch = *map.terrain;
+    ImGui::TextUnformatted("33 x 33 height samples");
+    ImGui::InputFloat3("Terrain origin (m)", patch.origin.data());
+    ImGui::DragFloat("Sample spacing (m)", &patch.spacing, 0.05f, 0.05f, 100.0f, "%.2f",
+        ImGuiSliderFlags_AlwaysClamp);
+    if (patch != *map.terrain)
+    {
+        const auto before = map;
+        auto after = before;
+        after.terrain = patch;
+        std::string error;
+        if (m_map.SetManifest(after, error))
+        {
+            m_manifestEdit.Update(before, after, ImGui::GetActiveID(), m_undoHistory,
+                [this](const auto& state) { ApplyManifestSnapshot(state); }, "Transform terrain");
+            m_sceneReloadRequested = true;
+        }
+        else m_status = error;
+    }
+
+    ImGui::InputFloat2("Brush center XZ (m)", m_terrainBrushCenter.data());
+    ImGui::DragFloat("Brush radius (m)", &m_terrainBrushRadius, 0.1f, 0.05f, 3200.0f, "%.2f",
+        ImGuiSliderFlags_AlwaysClamp);
+    ImGui::DragFloat("Height change (m)", &m_terrainBrushHeight, 0.05f, 0.01f, 1000.0f, "%.2f",
+        ImGuiSliderFlags_AlwaysClamp);
+    const bool raise = ImGui::Button("Raise");
+    ImGui::SameLine();
+    const bool lower = ImGui::Button("Lower");
+    ImGui::SameLine();
+    const bool remove = ImGui::Button("Remove Terrain");
+    if (!raise && !lower && !remove) return;
+
+    const auto before = m_map.Document();
+    auto after = before;
+    if (remove)
+    {
+        after.terrain.reset();
+        CommitManifestEdit(before, after, "Remove terrain");
+    }
+    else if (Tank::Map::SculptTerrain(*after.terrain, m_terrainBrushCenter, m_terrainBrushRadius,
+        raise ? m_terrainBrushHeight : -m_terrainBrushHeight))
+        CommitManifestEdit(before, after, raise ? "Raise terrain" : "Lower terrain");
+}
+
 void MapEditorMode::DrawWideWaterSettings()
 {
     m_wideWaterPanelOpen = ImGui::CollapsingHeader("Wide Water");
@@ -1619,6 +1679,7 @@ bool MapEditorMode::DrawUi(HWND__* owner, bool* outputWindowVisible)
             CommitManifestEdit(before, after, "Set map playable");
         }
         ImGui::TextUnformatted(m_map.IsDirty() ? "Unsaved changes" : "Saved");
+        DrawTerrainSettings();
         DrawWideWaterSettings();
         DrawMapTree();
         const auto& document = m_map.Document();

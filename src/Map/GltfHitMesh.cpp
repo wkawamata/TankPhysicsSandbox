@@ -350,6 +350,54 @@ namespace Tank::Map
         }
     }
 
+    bool SculptTerrain(TerrainPatch& terrain, const std::array<float, 2>& centerXZ,
+        float radius, float heightDelta)
+    {
+        if (!std::isfinite(radius) || radius <= 0.0f || !std::isfinite(heightDelta) ||
+            !std::isfinite(centerXZ[0]) || !std::isfinite(centerXZ[1])) return false;
+        constexpr unsigned count = TerrainPatch::SampleCount;
+        bool changed = false;
+        for (unsigned z = 0; z < count; ++z)
+        {
+            for (unsigned x = 0; x < count; ++x)
+            {
+                const float dx = terrain.origin[0] + x * terrain.spacing - centerXZ[0];
+                const float dz = terrain.origin[2] + z * terrain.spacing - centerXZ[1];
+                const float distance = std::hypot(dx, dz);
+                if (distance >= radius) continue;
+                auto& height = terrain.heights[z * count + x];
+                const float next = std::clamp(height + heightDelta * (1.0f - distance / radius),
+                    -100000.0f, 100000.0f);
+                changed |= next != height;
+                height = next;
+            }
+        }
+        return changed;
+    }
+
+    HitTriangleMesh BuildTerrainMesh(const TerrainPatch& terrain)
+    {
+        constexpr uint32_t count = TerrainPatch::SampleCount;
+        HitTriangleMesh mesh;
+        mesh.vertices.reserve(count * count);
+        mesh.triangles.reserve(2 * (count - 1) * (count - 1));
+        for (uint32_t z = 0; z < count; ++z)
+            for (uint32_t x = 0; x < count; ++x)
+                mesh.vertices.push_back({terrain.origin[0] + x * terrain.spacing,
+                    terrain.origin[1] + terrain.heights[z * count + x], terrain.origin[2] + z * terrain.spacing});
+        for (uint32_t z = 0; z + 1 < count; ++z)
+        {
+            for (uint32_t x = 0; x + 1 < count; ++x)
+            {
+                const uint32_t top = z * count + x;
+                const uint32_t bottom = top + count;
+                mesh.triangles.push_back({top, bottom, top + 1});
+                mesh.triangles.push_back({top + 1, bottom, bottom + 1});
+            }
+        }
+        return mesh;
+    }
+
     bool LoadGltfHitMesh(const std::filesystem::path& path, HitTriangleMesh& output, std::string& error)
     {
         try

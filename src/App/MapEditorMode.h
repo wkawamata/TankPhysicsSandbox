@@ -115,6 +115,10 @@ private:
         const Tank::Map::Manifest& after, const char* name);
     void RecordManifestEdit(const Tank::Map::Manifest& before,
         const Tank::Map::Manifest& after, const char* name);
+    void DrawTerrainSettings();
+    std::array<float, 2> m_terrainBrushCenter{};
+    float m_terrainBrushRadius = 3.0f;
+    float m_terrainBrushHeight = 0.5f;
     void DrawWideWaterSettings();
     bool m_wideWaterPanelOpen = false;
     bool m_wideWaterFocusRequested = false;

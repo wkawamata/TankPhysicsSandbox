@@ -211,6 +211,8 @@ bool TrackedVehicleMode::SelectManifestMap(const std::filesystem::path& folder,
         }
         meshes.push_back(std::move(world));
     }
+    if (manifest.terrain)
+        meshes.push_back(Tank::Map::BuildTerrainMesh(*manifest.terrain));
     if (meshes.empty())
     {
         error = "Manifest contains no model instances.";

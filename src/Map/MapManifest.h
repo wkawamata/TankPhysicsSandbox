@@ -125,12 +125,26 @@ namespace Tank::Map
         bool operator==(const WideWaterArea&) const = default;
     };
 
+    struct TerrainPatch
+    {
+        static constexpr unsigned SampleCount = 33;
+        std::array<float, 3> origin{-16.0f, 0.0f, -16.0f};
+        float spacing = 1.0f;
+        std::array<float, SampleCount * SampleCount> heights{};
+        bool operator==(const TerrainPatch&) const = default;
+    };
+
+    // Offset heights inside the brush radius, with linear falloff.
+    bool SculptTerrain(TerrainPatch& terrain, const std::array<float, 2>& centerXZ,
+        float radius, float heightDelta);
+
     struct Manifest
     {
         // Empty only for legacy manifests; MapName falls back to the folder name.
         std::string name;
         bool playable = true;
         std::optional<WaterArea> water;
+        std::optional<TerrainPatch> terrain;
         std::vector<WideWaterArea> wideWater;
         std::string defaultWideWater;
         Transform playerSpawn = { { 0.0f, 2.0f, 0.0f }, {} };

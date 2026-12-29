@@ -24,6 +24,8 @@ namespace Tank::Map
         std::array<float, 3> gateTravel = {};
     };
 
+    HitTriangleMesh BuildTerrainMesh(const TerrainPatch& terrain);
+
     // Loads Hit-role triangle primitives and bakes their glTF hierarchy transforms.
     // Output uses the map's left-handed, Y-up, meter convention. Failure leaves output unchanged.
     bool LoadGltfHitMesh(const std::filesystem::path& path, HitTriangleMesh& output, std::string& error);

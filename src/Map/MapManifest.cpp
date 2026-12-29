@@ -40,6 +40,16 @@ namespace Tank::Map
             return result;
         }
 
+        void RequireValidTerrain(const TerrainPatch& terrain)
+        {
+            Require(std::isfinite(terrain.spacing) && terrain.spacing >= 0.05f && terrain.spacing <= 100.0f,
+                "Terrain spacing must be in [0.05, 100] meters");
+            const auto validCoordinate = [](float value) { return std::abs(value) <= 100000.0f; };
+            Require(std::all_of(terrain.origin.begin(), terrain.origin.end(), validCoordinate) &&
+                std::all_of(terrain.heights.begin(), terrain.heights.end(), validCoordinate),
+                "Terrain coordinates and heights must be finite and within 100000 meters");
+        }
+
         void RequireValidWideWater(const Manifest& manifest)
         {
             std::set<std::string> ids;
@@ -176,6 +186,18 @@ namespace Tank::Map
             {
                 Require(playable->is_boolean(), "playable must be a boolean");
                 loaded.playable = playable->get<bool>();
+            }
+            if (const auto terrain = json.find("terrain"); terrain != json.end())
+            {
+                TerrainPatch patch;
+                patch.origin = terrain->at("origin").get<decltype(patch.origin)>();
+                patch.spacing = terrain->at("spacing").get<float>();
+                const auto& heights = terrain->at("heights");
+                Require(heights.is_array() && heights.size() == patch.heights.size(),
+                    "Terrain must contain 33 x 33 height samples");
+                patch.heights = heights.get<decltype(patch.heights)>();
+                RequireValidTerrain(patch);
+                loaded.terrain = patch;
             }
             if (const auto water = json.find("water"); water != json.end())
             {
@@ -406,6 +428,12 @@ namespace Tank::Map
                 { "startPoints", Json::array() },
                 { "nodeInfo", Json::object() }
             };
+            if (manifest.terrain)
+            {
+                const auto& patch = *manifest.terrain;
+                RequireValidTerrain(patch);
+                json["terrain"] = {{"origin", patch.origin}, {"spacing", patch.spacing}, {"heights", patch.heights}};
+            }
             if (manifest.water)
             {
                 const auto& area = *manifest.water;

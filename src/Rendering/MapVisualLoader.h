@@ -33,6 +33,10 @@ namespace Tank::Rendering
         std::vector<size_t>* instanceIndices = nullptr,
         std::vector<std::pair<size_t, std::string>>* pickInstances = nullptr);
 
+    bool AppendMapTriangleMeshes(Engine::SceneBuilder& builder,
+        const std::vector<Map::HitTriangleMesh>& meshes, uint32_t materialId,
+        size_t& instanceIndex, std::string& error, float normalOffsetMeters = 0.0f);
+
     bool AppendMapHitMeshOverlay(Engine::SceneBuilder& builder,
         const std::vector<Map::HitTriangleMesh>& hitMeshes, uint32_t materialId,
         size_t& instanceIndex, std::string& error);

@@ -88,6 +88,13 @@ bool Tank::Rendering::AppendMapVisuals(Engine::SceneBuilder& builder,
     if (instanceBounds) instanceBounds->clear();
     if (instanceIndices) instanceIndices->clear();
     if (pickInstances) pickInstances->clear();
+    if (manifest.terrain)
+    {
+        const auto terrainMaterial = builder.AddSolidColorMaterial(123, 108, 79, 255);
+        size_t terrainIndex{};
+        if (!AppendMapTriangleMeshes(builder, {Map::BuildTerrainMesh(*manifest.terrain)},
+            terrainMaterial, terrainIndex, error)) return false;
+    }
     for (const Map::Instance& instance : manifest.instances)
     {
         const std::u8string assetUtf8(instance.asset.begin(), instance.asset.end());
@@ -155,6 +162,18 @@ bool Tank::Rendering::AppendMapHitMeshOverlay(Engine::SceneBuilder& builder,
     const std::vector<Map::HitTriangleMesh>& hitMeshes, uint32_t materialId,
     size_t& instanceIndex, std::string& error)
 {
+    if (!AppendMapTriangleMeshes(builder, hitMeshes, materialId, instanceIndex, error, kHitMeshOverlayOffsetMeters))
+        return false;
+    auto& instance = builder.GetScene().instances[instanceIndex];
+    DirectX::XMStoreFloat4x4(&instance.world, DirectX::XMMatrixScaling(0.0f, 0.0f, 0.0f));
+    instance.prevWorld = instance.world;
+    return true;
+}
+
+bool Tank::Rendering::AppendMapTriangleMeshes(Engine::SceneBuilder& builder,
+    const std::vector<Map::HitTriangleMesh>& hitMeshes, uint32_t materialId,
+    size_t& instanceIndex, std::string& error, float normalOffsetMeters)
+{
     std::vector<Engine::SceneVertex> vertices;
     std::vector<uint32_t> indices;
     for (const Map::HitTriangleMesh& hitMesh : hitMeshes)
@@ -194,9 +213,9 @@ bool Tank::Rendering::AppendMapHitMeshOverlay(Engine::SceneBuilder& builder,
             for (const std::array<float, 3>* point : { &a, &b, &c })
             {
                 vertices.push_back({
-                    { (*point)[0] + normal.x * kHitMeshOverlayOffsetMeters,
-                      (*point)[1] + normal.y * kHitMeshOverlayOffsetMeters,
-                      (*point)[2] + normal.z * kHitMeshOverlayOffsetMeters },
+                    { (*point)[0] + normal.x * normalOffsetMeters,
+                      (*point)[1] + normal.y * normalOffsetMeters,
+                      (*point)[2] + normal.z * normalOffsetMeters },
                     { 0.0f, 0.0f },
                     normal });
             }
@@ -227,7 +246,7 @@ bool Tank::Rendering::AppendMapHitMeshOverlay(Engine::SceneBuilder& builder,
         firstIndex, static_cast<uint32_t>(indices.size()) });
     const Engine::SceneMeshId meshId = static_cast<Engine::SceneMeshId>(sceneMesh.ranges.size() - 1u);
     instanceIndex = builder.GetScene().instances.size();
-    builder.AddInstance(meshId, DirectX::XMMatrixScaling(0.0f, 0.0f, 0.0f), materialId);
+    builder.AddInstance(meshId, DirectX::XMMatrixIdentity(), materialId);
     error.clear();
     return true;
 }
