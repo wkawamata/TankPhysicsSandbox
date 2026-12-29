@@ -194,6 +194,8 @@ void TankSandboxApp::ParseCommandLineArgs(WCHAR* argv[], int argc)
         }
         else if (arg == L"--stage-wide-river" || arg == L"--stage-wide-pond")
             m_wideWaterDemo = arg == L"--stage-wide-river" ? WideWaterDemo::River : WideWaterDemo::Pond;
+        else if (arg == L"--no-wide-waves")
+            m_wideWavesEnabled = false;
         else if (arg == L"--no-stage-foam")
             m_stageFoam = false;
         else if (arg == L"--no-stage-splash")
@@ -972,6 +974,7 @@ void TankSandboxApp::OnKeyDown(UINT8 key)
             m_boxDropMode.Exit();
             m_trackedVehicleMode.Exit(m_sceneRenderer);
 #ifdef TANK_ENABLE_FLUID
+            m_wideSurface.reset();
             m_sceneRenderer.EngineForDebugTools().SetWideWater(std::nullopt);
 #endif
             m_sceneRenderer.SetScene(Engine::Scene{});
@@ -1346,6 +1349,10 @@ void TankSandboxApp::OnIdle()
         if (m_trackedVehicleMode.TestState().stepIndex != previousStep)
         {
             m_captureSimulationSeconds += 1.0 / 60.0;
+#ifdef TANK_ENABLE_FLUID
+            if (m_wideSurface)
+                UpdateWideWater();
+#endif
         }
         if (m_rollCaptureEnabled)
         {
@@ -2714,10 +2721,71 @@ void TankSandboxApp::EnterWaterTest()
 }
 #endif
 
+#ifdef TANK_ENABLE_FLUID
+void TankSandboxApp::UpdateWideWater()
+{
+    auto& surface = *m_wideSurface;
+    const auto& state = m_trackedVehicleMode.TestState();
+    if (state.timeSeconds < surface.time)
+    {
+        surface.waves = {};
+        m_wideWasWet = false;
+        m_widePassedPicBounds = false;
+    }
+    surface.time = state.timeSeconds;
+    if (m_wideWavesEnabled)
+    {
+        const auto& pos = state.bodyPosition;
+        const float x = (pos.x - surface.center[0]) / surface.halfSize[0];
+        const float z = (pos.z - surface.center[1]) / surface.halfSize[1];
+        const bool inside = surface.ellipse ? x * x + z * z < 1 : std::abs(x) < 1 && std::abs(z) < 1;
+        // RiverCrossing's authored bed is level in Z, with one ramp at each bank.
+        const float bed = 0.5f + std::clamp((std::abs(pos.x) - 2.0f) * 0.24f, 0.0f, 1.2f);
+        const bool wet = inside && surface.level - bed > 0.045f && pos.y < surface.level + 1.6f;
+        const float speed = std::hypot(state.linearVelocity.x, state.linearVelocity.z);
+        const auto emit = [&](unsigned slot)
+        {
+            surface.waves[slot] = {{pos.x, pos.z}, 0.0f, std::clamp(speed * 0.034f, 0.05f, 0.22f)};
+            m_wideWaveStart[slot] = surface.time;
+            if (m_logFile)
+                std::fprintf(m_logFile, "[WIDE WAVE] source=%u step=%d x=%.3f z=%.3f amplitude=%.3f\n",
+                    slot, state.stepIndex, pos.x, pos.z, surface.waves[slot].amplitude);
+        };
+        if (wet && !m_wideWasWet)
+        {
+            surface.waves[1] = {};
+            m_widePassedPicBounds = false;
+            emit(0);
+        }
+        else if (wet && speed > 0.5f && surface.waves[1].amplitude == 0 &&
+                 surface.time - m_wideWaveStart[0] >= 0.5f)
+        {
+            emit(1);
+        }
+        m_wideWasWet = wet;
+
+        for (unsigned i = 0; i < surface.waves.size(); ++i)
+            if (surface.waves[i].amplitude > 0)
+                surface.waves[i].age = surface.time - m_wideWaveStart[i];
+        const auto& first = surface.waves.front();
+        const float reach = std::abs(first.center[1]) + first.age * Engine::WideWaterSurface::WaveSpeed;
+        if (first.amplitude > 0 && reach > 4.0f && !m_widePassedPicBounds)
+        {
+            if (m_logFile)
+                std::fprintf(m_logFile, "[WIDE WAVE] past-pic step=%d reach-z=%.3f\n", state.stepIndex, reach);
+            m_widePassedPicBounds = true;
+        }
+    }
+    m_sceneRenderer.EngineForDebugTools().SetWideWater(surface);
+}
+#endif
+
 void TankSandboxApp::EnterTrackedVehicleMode()
 {
 #ifdef TANK_ENABLE_FLUID
     auto& waterRenderer = m_sceneRenderer.EngineForDebugTools();
+    m_wideSurface.reset();
+    m_wideWasWet = m_widePassedPicBounds = false;
     waterRenderer.SetWideWater(std::nullopt);
     const bool wide = m_wideWaterDemo != WideWaterDemo::None &&
         m_trackedVehicleMode.ActiveMapName() == "RiverCrossing";
@@ -2757,8 +2825,9 @@ void TankSandboxApp::EnterTrackedVehicleMode()
     {
         const bool pond = m_wideWaterDemo == WideWaterDemo::Pond;
         m_sceneRenderer.SetRenderingPath(RtPbrSurveyEngine::RenderingPath::Deferred);
-        waterRenderer.SetWideWater(Engine::WideWaterSurface{
-            {0, 0}, {5.5f, pond ? 8.5f : 10.0f}, 1.15f, pond ? 0.0f : 0.65f, pond});
+        m_wideSurface = Engine::WideWaterSurface{
+            {0, 0}, {5.5f, pond ? 8.5f : 10.0f}, 1.15f, pond ? 0.0f : 0.65f, pond};
+        waterRenderer.SetWideWater(m_wideSurface);
     }
     if (m_stageWaterProfile)
     {

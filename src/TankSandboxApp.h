@@ -177,6 +177,12 @@ private:
     bool m_stageWaterProfileDry = false;
     enum class WideWaterDemo { None, River, Pond };
     WideWaterDemo m_wideWaterDemo = WideWaterDemo::None;
+    bool m_wideWavesEnabled = true;
+    bool m_wideWasWet = false;
+    bool m_widePassedPicBounds = false;
+    std::optional<Engine::WideWaterSurface> m_wideSurface;
+    std::array<float, 2> m_wideWaveStart{};
+    void UpdateWideWater();
     bool m_stageFoam = true;
     bool m_stageSplash = true;
     int m_stageWaterProfileStep = 0;
