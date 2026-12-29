@@ -194,6 +194,8 @@ void TankSandboxApp::ParseCommandLineArgs(WCHAR* argv[], int argc)
         }
         else if (arg == L"--stage-wide-river" || arg == L"--stage-wide-pond")
             m_wideWaterDemo = arg == L"--stage-wide-river" ? WideWaterDemo::River : WideWaterDemo::Pond;
+        else if (arg == L"--stage-wide-hybrid")
+            m_wideWaterDemo = WideWaterDemo::Hybrid;
         else if (arg == L"--no-wide-waves")
             m_wideWavesEnabled = false;
         else if (arg == L"--no-stage-foam")
@@ -2789,7 +2791,9 @@ void TankSandboxApp::EnterTrackedVehicleMode()
     waterRenderer.SetWideWater(std::nullopt);
     const bool wide = m_wideWaterDemo != WideWaterDemo::None &&
         m_trackedVehicleMode.ActiveMapName() == "RiverCrossing";
-    m_trackedVehicleMode.SetWaterGraphics(m_graphicsDevice, m_stageWaterProfile, m_stageWaterProfileDry || wide);
+    const bool hybrid = wide && m_wideWaterDemo == WideWaterDemo::Hybrid && !m_stageWaterProfileDry;
+    m_trackedVehicleMode.SetWaterGraphics(m_graphicsDevice, m_stageWaterProfile,
+        m_stageWaterProfileDry || (wide && !hybrid));
     if (m_stageWaterProfileDry)
         m_sceneRenderer.SetRenderingPath(RtPbrSurveyEngine::RenderingPath::Deferred);
 #endif
@@ -2827,6 +2831,7 @@ void TankSandboxApp::EnterTrackedVehicleMode()
         m_sceneRenderer.SetRenderingPath(RtPbrSurveyEngine::RenderingPath::Deferred);
         m_wideSurface = Engine::WideWaterSurface{
             {0, 0}, {5.5f, pond ? 8.5f : 10.0f}, 1.15f, pond ? 0.0f : 0.65f, pond};
+        m_wideSurface->overlayPic = hybrid;
         waterRenderer.SetWideWater(m_wideSurface);
     }
     if (m_stageWaterProfile)
@@ -2843,7 +2848,7 @@ void TankSandboxApp::EnterTrackedVehicleMode()
         if (m_logFile)
             std::fprintf(m_logFile, "[WATER PROFILE] viewport=%ux%u vsync=%s mode=%s\n",
                 m_windowInfo.width, m_windowInfo.height, engine.VSyncEnabled() ? "on" : "off",
-                wide ? "wide" : (m_stageWaterProfileDry ? "dry" : "water"));
+                hybrid ? "hybrid" : (wide ? "wide" : (m_stageWaterProfileDry ? "dry" : "water")));
     }
 #endif
     if (m_cameraController.AutoLoad())
