@@ -2345,6 +2345,10 @@ void TankSandboxApp::DrawToolUi()
             {
                 const auto* viewport = ImGui::GetMainViewport();
                 return m_mapEditorScenePresenter.PickScreen(x, y, viewport->Size.x, viewport->Size.y);
+            }, [this](const Tank::Map::TerrainPatch& terrain, float x, float y)
+            {
+                const auto* viewport = ImGui::GetMainViewport();
+                return m_mapEditorScenePresenter.PickTerrainScreen(terrain, x, y, viewport->Size.x, viewport->Size.y);
             }, [this](float x0,float y0,float x1,float y1)
             {
                 const auto* viewport=ImGui::GetMainViewport();

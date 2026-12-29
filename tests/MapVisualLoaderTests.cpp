@@ -387,6 +387,29 @@ namespace
         return !presenter.PickRay({0, 10, 0}, {0, -1, 0});
     }
 
+    bool TestTerrainBrushPicking()
+    {
+        Tank::Rendering::MapEditorScenePresenter presenter;
+        auto& camera = presenter.GetScene().camera;
+        camera.pos = {0, 10, -10};
+        camera.gazePoint = {0, 0, 0};
+        Tank::Map::TerrainPatch terrain;
+        for (const auto projection : {Engine::CameraProjection::Perspective, Engine::CameraProjection::Orthographic})
+        {
+            camera.projection = projection;
+            terrain.heights.fill(0.0f);
+            const auto flat = presenter.PickTerrainScreen(terrain, 400, 300, 800, 600);
+            terrain.heights.fill(2.0f);
+            const auto raised = presenter.PickTerrainScreen(terrain, 400, 300, 800, 600);
+            if (!flat || !raised || !NearlyEqual((*flat)[0], 0.0f) || !NearlyEqual((*flat)[1], 0.0f) ||
+                !NearlyEqual((*raised)[0], 0.0f) || !NearlyEqual((*raised)[1], -2.0f) ||
+                presenter.PickTerrainScreen(terrain, -1, 300, 800, 600))
+                return false;
+        }
+        terrain.origin[0] = 100.0f;
+        return !presenter.PickTerrainScreen(terrain, 400, 300, 800, 600);
+    }
+
     bool TestClearBeacons()
     {
         Engine::SceneBuilder builder;
@@ -417,7 +440,7 @@ int main()
 {
     if (!TestIndestructibleBoxTemplate() || !TestHitMeshOverlayGeometry() || !TestFailureDoesNotMutateScene() ||
         !TestRotatedClearAreaBoundary() || !TestTreeFocusTargets() || !TestGridVisibility() || !TestViewportPicking() || !TestEditorMarkers() || !TestEditorSelectionHighlightAndVisibility() ||
-        !TestHitOnlyVisualFallbackAndDisplaySwitches() || !TestEnemyEditorMarkers() || !TestEnemyGizmoTransforms() || !TestClearBeacons())
+        !TestHitOnlyVisualFallbackAndDisplaySwitches() || !TestEnemyEditorMarkers() || !TestEnemyGizmoTransforms() || !TestClearBeacons() || !TestTerrainBrushPicking())
     {
         std::cerr << "Map visual loader tests failed.\n";
         return 1;

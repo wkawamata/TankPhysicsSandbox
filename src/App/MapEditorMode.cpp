@@ -172,6 +172,7 @@ void MapEditorMode::FlushPendingGizmoEdit()
 
 void MapEditorMode::ClearUndoHistory()
 {
+    m_pickTerrainBrushCenter = false;
     m_wideWaterSelectedId.clear();
     m_viewEdit.Clear();
     m_manifestEdit.Clear();
@@ -798,6 +799,7 @@ void MapEditorMode::DrawPlacementGizmo(const Engine::CameraState& camera, float 
 }
 void MapEditorMode::UpdateViewportPicking(
     const std::function<std::optional<std::string>(float, float)>& pick,
+    const std::function<std::optional<std::array<float, 2>>(const Tank::Map::TerrainPatch&, float, float)>& pickTerrain,
     const std::function<std::vector<std::string>(float,float,float,float)>& rectangle)
 {
     const auto& io = ImGui::GetIO();
@@ -808,6 +810,29 @@ void MapEditorMode::UpdateViewportPicking(
     {m_viewportPickPending = !blocked; m_viewportPickExtend = io.KeyShift; m_selectionDragStart={io.MousePos.x,io.MousePos.y};}
     if (blocked) m_viewportPickPending = false;
     const bool dragging = io.MouseDragMaxDistanceSqr[ImGuiMouseButton_Left] > io.MouseDragThreshold*io.MouseDragThreshold;
+    if (m_pickTerrainBrushCenter && (!m_map.IsOpen() || !m_map.Document().terrain ||
+        ImGui::IsKeyPressed(ImGuiKey_Escape, false)))
+    {
+        m_pickTerrainBrushCenter = false;
+        m_viewportPickPending = false;
+    }
+    if (m_pickTerrainBrushCenter)
+    {
+        if (!ImGui::IsMouseReleased(ImGuiMouseButton_Left)) return;
+        const bool click = std::exchange(m_viewportPickPending, false) && !dragging;
+        if (click)
+        {
+            const auto* viewport = ImGui::GetMainViewport();
+            const auto center = pickTerrain(*m_map.Document().terrain,
+                io.MousePos.x - viewport->Pos.x, io.MousePos.y - viewport->Pos.y);
+            if (center)
+            {
+                m_terrainBrushCenter = *center;
+                m_pickTerrainBrushCenter = false;
+            }
+        }
+        return;
+    }
     if (m_viewportPickPending && dragging)
     {
         auto* draw=ImGui::GetForegroundDrawList();
@@ -1411,6 +1436,9 @@ void MapEditorMode::DrawTerrainSettings()
         else m_status = error;
     }
 
+    if (ImGui::Button(m_pickTerrainBrushCenter ? "Cancel Picking" : "Pick Brush Center"))
+        m_pickTerrainBrushCenter = !m_pickTerrainBrushCenter;
+    if (m_pickTerrainBrushCenter) ImGui::TextWrapped("Click the terrain in the viewport, or press Escape.");
     ImGui::InputFloat2("Brush center XZ (m)", m_terrainBrushCenter.data());
     ImGui::DragFloat("Brush radius (m)", &m_terrainBrushRadius, 0.1f, 0.05f, 3200.0f, "%.2f",
         ImGuiSliderFlags_AlwaysClamp);

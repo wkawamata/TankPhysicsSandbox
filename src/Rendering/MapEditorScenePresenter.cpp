@@ -411,22 +411,72 @@ std::optional<std::string> Tank::Rendering::MapEditorScenePresenter::PickRay(
     return result;
 }
 
+namespace
+{
+    struct EditorScreenRay
+    {
+        DirectX::XMFLOAT3 origin, direction;
+    };
+
+    std::optional<EditorScreenRay> MakeEditorScreenRay(const Engine::CameraState& camera,
+        float x, float y, float width, float height)
+    {
+        using namespace DirectX;
+        if (!(width > 0 && height > 0 && x >= 0 && y >= 0 && x < width && y < height))
+            return std::nullopt;
+        const auto projection = Engine::CreateCameraProjectionMatrix(camera, width / height);
+        const auto view = Engine::CreateCameraViewMatrix(camera);
+        const auto nearPoint = XMVector3Unproject(XMVectorSet(x, y, 0, 1), 0, 0, width, height,
+            0, 1, projection, view, XMMatrixIdentity());
+        const auto farPoint = XMVector3Unproject(XMVectorSet(x, y, 1, 1), 0, 0, width, height,
+            0, 1, projection, view, XMMatrixIdentity());
+        const auto delta = farPoint - nearPoint;
+        const float lengthSquared = XMVectorGetX(XMVector3LengthSq(delta));
+        if (!std::isfinite(lengthSquared) || lengthSquared < 1.0e-12f) return std::nullopt;
+        EditorScreenRay ray;
+        XMStoreFloat3(&ray.origin, nearPoint);
+        XMStoreFloat3(&ray.direction, XMVector3Normalize(delta));
+        return ray;
+    }
+}
+
+std::optional<std::array<float, 2>> Tank::Rendering::MapEditorScenePresenter::PickTerrainScreen(
+    const Map::TerrainPatch& terrain, float x, float y, float width, float height) const
+{
+    using namespace DirectX;
+    const auto ray = MakeEditorScreenRay(m_builder->GetScene().camera, x, y, width, height);
+    if (!ray) return std::nullopt;
+    const auto origin = XMLoadFloat3(&ray->origin);
+    const auto direction = XMLoadFloat3(&ray->direction);
+    const auto mesh = Map::BuildTerrainMesh(terrain);
+    float closest = (std::numeric_limits<float>::max)();
+    std::optional<std::array<float, 2>> hit;
+    const auto vertex = [&mesh](uint32_t index)
+    {
+        const auto& point = mesh.vertices[index];
+        return XMVectorSet(point[0], point[1], point[2], 1.0f);
+    };
+    for (const auto& triangle : mesh.triangles)
+    {
+        float distance = 0.0f;
+        if (TriangleTests::Intersects(origin, direction, vertex(triangle[0]), vertex(triangle[1]),
+            vertex(triangle[2]), distance) && distance < closest)
+        {
+            closest = distance;
+            const auto point = origin + direction * distance;
+            hit = std::array{XMVectorGetX(point), XMVectorGetZ(point)};
+        }
+    }
+    return hit;
+}
+
 std::optional<std::string> Tank::Rendering::MapEditorScenePresenter::PickScreen(
     float x, float y, float width, float height) const
 {
-    using namespace DirectX;
-    if (!(width > 0 && height > 0) || x < 0 || y < 0 || x >= width || y >= height) return std::nullopt;
-    const auto& camera = m_builder->GetScene().camera;
-    const auto projection = Engine::CreateCameraProjectionMatrix(camera, width / height);
-    const auto view = Engine::CreateCameraViewMatrix(camera);
-    const auto nearPoint = XMVector3Unproject(XMVectorSet(x, y, 0, 1), 0, 0, width, height,
-        0, 1, projection, view, XMMatrixIdentity());
-    const auto farPoint = XMVector3Unproject(XMVectorSet(x, y, 1, 1), 0, 0, width, height,
-        0, 1, projection, view, XMMatrixIdentity());
-    XMFLOAT3 origin, direction;
-    XMStoreFloat3(&origin, nearPoint);
-    XMStoreFloat3(&direction, XMVectorSubtract(farPoint, nearPoint));
-    return PickRay({origin.x, origin.y, origin.z}, {direction.x, direction.y, direction.z});
+    const auto ray = MakeEditorScreenRay(m_builder->GetScene().camera, x, y, width, height);
+    if (!ray) return std::nullopt;
+    return PickRay({ray->origin.x, ray->origin.y, ray->origin.z},
+        {ray->direction.x, ray->direction.y, ray->direction.z});
 }
 
 std::vector<std::string> Tank::Rendering::MapEditorScenePresenter::PickRectangle(

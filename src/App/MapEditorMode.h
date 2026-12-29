@@ -48,6 +48,7 @@ public:
     void DrawPlacementGizmo(const Engine::CameraState& camera, float aspectRatio);
     bool PlacementGizmoCapturesMouse() const;
     void UpdateViewportPicking(const std::function<std::optional<std::string>(float, float)>& pick,
+        const std::function<std::optional<std::array<float, 2>>(const Tank::Map::TerrainPatch&, float, float)>& pickTerrain,
         const std::function<std::vector<std::string>(float,float,float,float)>& rectangle);
     void RequestExit();
     void RequestApplicationExit();
@@ -116,6 +117,7 @@ private:
     void RecordManifestEdit(const Tank::Map::Manifest& before,
         const Tank::Map::Manifest& after, const char* name);
     void DrawTerrainSettings();
+    bool m_pickTerrainBrushCenter = false;
     std::array<float, 2> m_terrainBrushCenter{};
     float m_terrainBrushRadius = 3.0f;
     float m_terrainBrushHeight = 0.5f;
