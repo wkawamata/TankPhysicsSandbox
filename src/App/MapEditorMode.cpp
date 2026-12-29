@@ -1319,7 +1319,7 @@ void MapEditorMode::DrawWideWaterOutline(const Engine::CameraState& camera) cons
             viewport->Pos.y + (0.5f - 0.5f * XMVectorGetY(p) / w) * viewport->Size.y);
     };
     auto* drawList = ImGui::GetBackgroundDrawList();
-    const auto drawSegment = [&](FXMVECTOR start, FXMVECTOR end)
+    const auto drawSegment = [&](FXMVECTOR start, FXMVECTOR end, ImU32 color)
     {
         XMFLOAT4 a, b;
         XMStoreFloat4(&a, start);
@@ -1339,8 +1339,20 @@ void MapEditorMode::DrawWideWaterOutline(const Engine::CameraState& camera) cons
         const auto clippedStart = XMVectorLerp(start, end, minT);
         const auto clippedEnd = XMVectorLerp(start, end, maxT);
         if (XMVectorGetW(clippedStart) <= 0.0f || XMVectorGetW(clippedEnd) <= 0.0f) return;
-        drawList->AddLine(toScreen(clippedStart), toScreen(clippedEnd), IM_COL32(65, 215, 255, 255), 2.0f);
+        drawList->AddLine(toScreen(clippedStart), toScreen(clippedEnd), color, 2.0f);
     };
+    // The map stores signed flow along world Z. Keep the marker inside both shapes.
+    if (std::isfinite(area.flowZ) && area.flowZ != 0.0f)
+    {
+        constexpr ImU32 flowColor = IM_COL32(255, 211, 92, 255);
+        const float direction = std::copysign(1.0f, area.flowZ);
+        const auto tip = project(0.0f, 0.65f * direction);
+        drawSegment(project(0.0f, -0.65f * direction), tip, flowColor);
+        drawSegment(project(-0.22f, 0.34f * direction), tip, flowColor);
+        drawSegment(project(0.22f, 0.34f * direction), tip, flowColor);
+    }
+
+    constexpr ImU32 outlineColor = IM_COL32(65, 215, 255, 255);
     if (area.shape == Tank::Map::WideWaterShape::Ellipse)
     {
         constexpr int segmentCount = 64;
@@ -1350,17 +1362,17 @@ void MapEditorMode::DrawWideWaterOutline(const Engine::CameraState& camera) cons
         {
             const float angle = XM_2PI * static_cast<float>(segment) / segmentCount;
             const auto point = project(std::cos(angle), std::sin(angle));
-            drawSegment(previous, point);
+            drawSegment(previous, point, outlineColor);
             previous = point;
         }
-        drawSegment(previous, first);
+        drawSegment(previous, first, outlineColor);
         return;
     }
     const XMVECTOR corners[] = {
         project(-1.0f, -1.0f), project(1.0f, -1.0f), project(1.0f, 1.0f), project(-1.0f, 1.0f)
     };
     for (int edge = 0; edge < 4; ++edge)
-        drawSegment(corners[edge], corners[(edge + 1) % 4]);
+        drawSegment(corners[edge], corners[(edge + 1) % 4], outlineColor);
 }
 
 void MapEditorMode::DrawWideWaterSettings()
