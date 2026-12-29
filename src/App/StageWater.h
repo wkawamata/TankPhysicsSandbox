@@ -20,6 +20,7 @@ namespace Tank::App
         bool Step(Physics::PhysicsWorld& world, std::uint32_t body, float seconds);
         bool Active() const noexcept { return m_fluid != nullptr; }
         bool Report(FILE* log);
+        void SetInlet(RtFluid::PicInletTarget target) { if (m_fluid) m_fluid->SetInlet(target); }
         FluidTickTiming LastTiming() const noexcept { return m_fluid ? m_fluid->LastTiming() : FluidTickTiming{}; }
         const char* LastPhase() const noexcept { return m_lastPhase; }
         bool Failed() const noexcept { return m_failed; }

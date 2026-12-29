@@ -67,7 +67,10 @@ namespace Tank::App
         [[nodiscard]] std::uint64_t TickCount() const noexcept { return m_tick; }
         [[nodiscard]] ID3D12Resource* ParticleBuffer() const noexcept { return m_simulation.ParticleBuffer(); }
 
+        void SetInlet(RtFluid::PicInletTarget target) noexcept { m_inlet = target; }
+
     private:
+        RtFluid::PicInletTarget m_inlet{};
         [[nodiscard]] HRESULT Begin() noexcept;
         [[nodiscard]] HRESULT Submit(bool profile = false) noexcept;
         void BeginTickTiming() noexcept;

@@ -50,6 +50,7 @@ public:
         m_stageWaterDry = dry;
     }
     const Tank::App::StageWater& Water() const { return m_stageWater; }
+    void SetWaterInlet(RtFluid::PicInletTarget target) { m_stageWater.SetInlet(target); }
     bool HasStageWater() const { return m_stageWater.Active(); }
     bool ReportStageWater(FILE* log) { return m_stageWater.Report(log); }
     void StopStageWater(RtPbrSurvey::SceneRenderer& renderer) { m_stageWater.Stop(renderer); }

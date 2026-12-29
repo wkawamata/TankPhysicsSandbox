@@ -326,7 +326,7 @@ namespace Tank::App
         const HRESULT hr = Begin();
         if (FAILED(hr)) return hr;
         BeginTickTiming();
-        m_simulation.RecordTerrainStep(*m_commands.Get());
+        m_simulation.RecordTerrainStep(*m_commands.Get(), m_inlet);
         const HRESULT result = FinishTick();
         if (FAILED(result)) return result;
         m_lastPressure = {};
@@ -369,7 +369,7 @@ namespace Tank::App
             motion.rotation = {rotation.GetX(), rotation.GetY(), rotation.GetZ(), rotation.GetW()};
         }
         BeginTickTiming();
-        if (!m_simulation.RecordMovingStep(*m_commands.Get(), motion, false, m_pressure.Output()))
+        if (!m_simulation.RecordMovingStep(*m_commands.Get(), motion, false, m_pressure.Output(), {}, m_inlet))
         {
             hr = m_commands->Close();
             m_faulted = FAILED(hr);
