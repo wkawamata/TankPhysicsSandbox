@@ -113,6 +113,10 @@ private:
         const Tank::Map::Manifest& after, const char* name);
     void RecordManifestEdit(const Tank::Map::Manifest& before,
         const Tank::Map::Manifest& after, const char* name);
+    void DrawWideWaterSettings();
+    std::string m_wideWaterSelectedId;
+    Tank::Map::WideWaterArea m_wideWaterDraft;
+
     void ApplyManifestSnapshot(const Tank::Map::Manifest& manifest);
     void FlushPendingManifestEdit();
     void FlushPendingGizmoEdit();

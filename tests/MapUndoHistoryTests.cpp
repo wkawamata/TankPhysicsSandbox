@@ -136,6 +136,28 @@ int RunTests()
     Check(Read(path) == fileBeforePlayable, "Playable Undo/Redo does not overwrite disk");
     Check(map.Save(error) && reopened.Open(folder.path, error) && !reopened.Document().playable,
         "Saved playable flag survives reopening");
+    history.Clear();
+    change([](auto& state) {
+        WideWaterArea pond;
+        pond.id = "pond";
+        pond.shape = WideWaterShape::Ellipse;
+        state.wideWater.push_back(pond);
+        state.defaultWideWater = pond.id;
+    }, 0);
+    change([](auto& state) {
+        state.wideWater.front().id = "renamed-pond";
+        state.wideWater.front().surfaceY = 1.25f;
+        state.defaultWideWater = "renamed-pond";
+    }, 0);
+    history.Undo();
+    Check(map.Document().defaultWideWater == "pond" && map.Document().wideWater.front().surfaceY == 0.0f,
+        "Undo restores wide water settings and the default ID together");
+    history.Redo();
+    Check(map.Document().defaultWideWater == "renamed-pond" &&
+        map.Document().wideWater.front().surfaceY == 1.25f, "Redo restores the edited default pond");
+    Check(map.Save(error) && reopened.Open(folder.path, error) &&
+        reopened.Document().wideWater == map.Document().wideWater &&
+        reopened.Document().defaultWideWater == map.Document().defaultWideWater, "Wide water survives saving");
     std::cout << "Map undo history tests passed\n";
     return 0;
 }

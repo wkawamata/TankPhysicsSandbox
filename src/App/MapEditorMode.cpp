@@ -86,6 +86,7 @@ void MapEditorMode::ApplyManifestSnapshot(const Tank::Map::Manifest& manifest)
         return;
     }
 
+    m_wideWaterSelectedId.clear();
     m_selectedNodeIds = Tank::Map::ValidSelection(manifest, m_selectedNodeIds);
     m_mapNameDraft = Tank::Map::MapName(manifest, m_map.Folder());
     m_mapNameError.clear();
@@ -170,6 +171,7 @@ void MapEditorMode::FlushPendingGizmoEdit()
 
 void MapEditorMode::ClearUndoHistory()
 {
+    m_wideWaterSelectedId.clear();
     m_viewEdit.Clear();
     m_manifestEdit.Clear();
     m_gizmoEdit.Clear();
@@ -1274,6 +1276,100 @@ bool MapEditorMode::Execute(HWND__* owner)
     return false;
 }
 
+void MapEditorMode::DrawWideWaterSettings()
+{
+    if (!ImGui::CollapsingHeader("Wide Water")) return;
+
+    using Tank::Map::WideWaterShape;
+    const auto& map = m_map.Document();
+    ImGui::Text("Default: %s", map.defaultWideWater.empty() ? "None" : map.defaultWideWater.c_str());
+    for (const auto& area : map.wideWater)
+    {
+        ImGui::PushID(area.id.c_str());
+        if (ImGui::Selectable(area.id.c_str(), area.id == m_wideWaterSelectedId))
+        {
+            m_wideWaterSelectedId = area.id;
+            m_wideWaterDraft = area;
+        }
+        ImGui::PopID();
+    }
+
+    const bool addRiver = ImGui::Button("Add River");
+    ImGui::SameLine();
+    const bool addPond = ImGui::Button("Add Pond");
+    if (addRiver || addPond)
+    {
+        const auto before = map;
+        auto updated = before;
+        Tank::Map::WideWaterArea area;
+        const std::string baseId = addRiver ? "river" : "pond";
+        area.id = baseId;
+        for (int suffix = 2; std::any_of(map.wideWater.begin(), map.wideWater.end(),
+            [&area](const auto& existing) { return existing.id == area.id; }); ++suffix)
+        {
+            area.id = baseId + "-" + std::to_string(suffix);
+        }
+        area.shape = addRiver ? WideWaterShape::Rectangle : WideWaterShape::Ellipse;
+        updated.wideWater.push_back(area);
+        if (CommitManifestEdit(before, updated, "Add wide water"))
+        {
+            m_wideWaterSelectedId = area.id;
+            m_wideWaterDraft = area;
+        }
+        return;
+    }
+
+    const auto selected = std::find_if(map.wideWater.begin(), map.wideWater.end(),
+        [this](const auto& area) { return area.id == m_wideWaterSelectedId; });
+    if (selected == map.wideWater.end()) return;
+
+    ImGui::PushID("WideWaterSettings");
+    auto& draft = m_wideWaterDraft;
+    ImGui::InputText("ID", &draft.id);
+    int shape = draft.shape == WideWaterShape::Ellipse ? 1 : 0;
+    if (ImGui::Combo("Shape", &shape, "Rectangle\0Ellipse\0"))
+        draft.shape = shape == 1 ? WideWaterShape::Ellipse : WideWaterShape::Rectangle;
+    ImGui::InputFloat2("Center XZ (m)", draft.centerXZ.data());
+    ImGui::InputFloat2("Half size XZ (m)", draft.halfSizeXZ.data());
+    ImGui::InputFloat("Water level Y (m)", &draft.surfaceY);
+    ImGui::InputFloat("Flow Z (m/s)", &draft.flowZ);
+
+    const bool isDefault = map.defaultWideWater == selected->id;
+    ImGui::BeginDisabled(draft == *selected);
+    const bool apply = ImGui::Button("Apply Water Settings");
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    const bool remove = ImGui::Button("Remove Water");
+    const bool toggleDefault = ImGui::Button(isDefault ? "Clear Default" : "Set as Default");
+    ImGui::TextWrapped("Apply changes, then Save to use them in gameplay.");
+    ImGui::PopID();
+
+    if (!apply && !remove && !toggleDefault) return;
+
+    const auto before = map;
+    auto updated = before;
+    const auto updatedArea = updated.wideWater.begin() + (selected - map.wideWater.begin());
+    if (apply)
+    {
+        if (isDefault) updated.defaultWideWater = draft.id;
+        *updatedArea = draft;
+        if (CommitManifestEdit(before, updated, "Edit wide water"))
+            m_wideWaterSelectedId = draft.id;
+    }
+    else if (remove)
+    {
+        if (isDefault) updated.defaultWideWater.clear();
+        updated.wideWater.erase(updatedArea);
+        if (CommitManifestEdit(before, updated, "Remove wide water"))
+            m_wideWaterSelectedId.clear();
+    }
+    else if (toggleDefault)
+    {
+        updated.defaultWideWater = isDefault ? "" : selected->id;
+        CommitManifestEdit(before, updated, "Change default wide water");
+    }
+}
+
 bool MapEditorMode::DrawUi(HWND__* owner, bool* outputWindowVisible)
 {
     const auto* viewport = ImGui::GetMainViewport();
@@ -1420,6 +1516,7 @@ bool MapEditorMode::DrawUi(HWND__* owner, bool* outputWindowVisible)
             CommitManifestEdit(before, after, "Set map playable");
         }
         ImGui::TextUnformatted(m_map.IsDirty() ? "Unsaved changes" : "Saved");
+        DrawWideWaterSettings();
         DrawMapTree();
         const auto& document = m_map.Document();
         ImGui::Text("Models: %zu", document.instances.size());
