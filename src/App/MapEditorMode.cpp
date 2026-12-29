@@ -1277,14 +1277,30 @@ bool MapEditorMode::Execute(HWND__* owner)
     return false;
 }
 
+namespace
+{
+    bool CanPreviewWideWater(const Tank::Map::WideWaterArea& area)
+    {
+        return std::isfinite(area.surfaceY) &&
+            std::isfinite(area.centerXZ[0]) && std::isfinite(area.centerXZ[1]) &&
+            std::isfinite(area.halfSizeXZ[0]) && std::isfinite(area.halfSizeXZ[1]) &&
+            area.halfSizeXZ[0] > 0.0f && area.halfSizeXZ[1] > 0.0f;
+    }
+}
+
+std::optional<Tank::Map::WideWaterArea> MapEditorMode::ConsumeWideWaterFocusRequest()
+{
+    if (!std::exchange(m_wideWaterFocusRequested, false) || !m_map.IsOpen() ||
+        m_wideWaterSelectedId.empty() || !CanPreviewWideWater(m_wideWaterDraft))
+        return std::nullopt;
+    return m_wideWaterDraft;
+}
+
 void MapEditorMode::DrawWideWaterOutline(const Engine::CameraState& camera) const
 {
     if (!m_map.IsOpen() || !m_wideWaterPanelOpen || m_wideWaterSelectedId.empty()) return;
     const auto& area = m_wideWaterDraft;
-    if (!std::isfinite(area.surfaceY) ||
-        !std::isfinite(area.centerXZ[0]) || !std::isfinite(area.centerXZ[1]) ||
-        !std::isfinite(area.halfSizeXZ[0]) || !std::isfinite(area.halfSizeXZ[1]) ||
-        area.halfSizeXZ[0] <= 0.0f || area.halfSizeXZ[1] <= 0.0f) return;
+    if (!CanPreviewWideWater(area)) return;
 
     using namespace DirectX;
     const auto* viewport = ImGui::GetMainViewport();
@@ -1413,6 +1429,9 @@ void MapEditorMode::DrawWideWaterSettings()
     ImGui::SameLine();
     const bool remove = ImGui::Button("Remove Water");
     const bool toggleDefault = ImGui::Button(isDefault ? "Clear Default" : "Set as Default");
+    ImGui::BeginDisabled(!CanPreviewWideWater(draft));
+    m_wideWaterFocusRequested = ImGui::Button("Focus Water");
+    ImGui::EndDisabled();
     ImGui::TextWrapped("Apply changes, then Save to use them in gameplay.");
     ImGui::PopID();
 

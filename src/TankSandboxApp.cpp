@@ -2315,6 +2315,27 @@ void TankSandboxApp::DrawToolUi()
                     !ImGuizmo::IsUsingAny() && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel) &&
                     ImGui::IsKeyPressed(ImGuiKey_F, false)) m_mapEditorMode.RequestFocusSelected();
             }
+            if (const auto water = m_mapEditorMode.ConsumeWideWaterFocusRequest())
+            {
+                auto& camera = m_mapEditorScenePresenter.GetScene().camera;
+                const auto before = Ui::CaptureEditorCamera(camera, m_debugCameraController);
+                const float radius = water->shape == Tank::Map::WideWaterShape::Ellipse
+                    ? std::max(water->halfSizeXZ[0], water->halfSizeXZ[1])
+                    : std::hypot(water->halfSizeXZ[0], water->halfSizeXZ[1]);
+                if (std::isfinite(radius))
+                {
+                    Tank::App::FocusEditorCamera(camera,
+                        {water->centerXZ[0], water->surfaceY, water->centerXZ[1]}, radius, m_windowInfo.aspectRatio);
+                    const auto after = Ui::CaptureEditorCamera(camera, m_debugCameraController);
+                    const auto restore = [this](const auto& value)
+                    {
+                        Ui::RestoreEditorCamera(value, m_mapEditorScenePresenter.GetScene().camera, m_debugCameraController);
+                        ApplyActiveCameraScene();
+                    };
+                    restore(after);
+                    m_mapEditorMode.ObserveViewEdit(before, after, 0, restore, "Focus wide water");
+                }
+            }
             m_mapEditorMode.DrawWideWaterOutline(m_mapEditorScenePresenter.GetScene().camera);
             m_mapEditorMode.DrawPlacementGizmo(m_mapEditorScenePresenter.GetScene().camera,
                 m_windowInfo.aspectRatio);

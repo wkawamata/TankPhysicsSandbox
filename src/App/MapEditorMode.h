@@ -43,6 +43,7 @@ public:
     bool CanUndo() const { return m_map.IsOpen() && (m_undoHistory.CanUndo() ||
         m_viewEdit.HasPending() || m_enemyCatalogEdit.HasPending() || m_manifestEdit.HasPending() || m_gizmoEdit.HasPending()); }
     bool CanRedo() const { return m_map.IsOpen() && m_undoHistory.CanRedo(); }
+    std::optional<Tank::Map::WideWaterArea> ConsumeWideWaterFocusRequest();
     void DrawWideWaterOutline(const Engine::CameraState& camera) const;
     void DrawPlacementGizmo(const Engine::CameraState& camera, float aspectRatio);
     bool PlacementGizmoCapturesMouse() const;
@@ -116,6 +117,7 @@ private:
         const Tank::Map::Manifest& after, const char* name);
     void DrawWideWaterSettings();
     bool m_wideWaterPanelOpen = false;
+    bool m_wideWaterFocusRequested = false;
     std::string m_wideWaterSelectedId;
     Tank::Map::WideWaterArea m_wideWaterDraft;
 
