@@ -179,6 +179,7 @@ private:
     WideWaterDemo m_wideWaterDemo = WideWaterDemo::None;
     bool m_wideWavesEnabled = true;
     bool m_widePicInlet = false;
+    bool m_adaptivePic = false;
     bool m_wideWasWet = false;
     bool m_widePassedPicBounds = false;
     std::optional<Engine::WideWaterSurface> m_wideSurface;

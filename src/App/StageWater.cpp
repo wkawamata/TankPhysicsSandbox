@@ -80,7 +80,7 @@ namespace Tank::App
 
     bool StageWater::Start(GraphicsDevice& graphics, RtPbrSurvey::SceneRenderer& renderer,
         const Map::WaterArea& area, std::span<const Map::HitTriangleMesh> meshes,
-        const Physics::TankShapeSettings& hull, std::string& error, bool timing)
+        const Physics::TankShapeSettings& hull, std::string& error, bool timing, bool adaptive)
     {
         Stop(renderer);
         const auto heights = RasterizeBed(area, meshes);
@@ -129,7 +129,23 @@ namespace Tank::App
         m_fixedTicks = m_bodyTicks = m_wetTicks = m_fixedAfterWet = 0;
         m_peakForce = 0;
         m_failed = false;
-        m_changed = true;
+        m_adaptive = adaptive;
+        m_suspended = adaptive;
+        m_changed = !adaptive;
+        m_outsideTicks = m_inactiveTicks = m_wakeCount = m_suspendCount = 0;
+        if (adaptive)
+        {
+            for (unsigned i = 0; i < 2; ++i)
+            {
+                const unsigned axis = 2 * i;
+                const auto byAxis = [axis](const auto& a, const auto& b) { return a.position[axis] < b.position[axis]; };
+                const auto [lo, hi] = std::minmax_element(seeds.begin(), seeds.end(), byAxis);
+                m_wetMin[i] = float(m_origin[axis]) + lo->position[axis] - 0.25f * area.spacing;
+                m_wetMax[i] = float(m_origin[axis]) + hi->position[axis] + 0.25f * area.spacing;
+            }
+            m_hullReach = std::hypot(hullHalfExtent[0], hullHalfExtent[2]) +
+                std::hypot(hull.localPosition.x, hull.localPosition.z);
+        }
         m_previous = renderer.GetRenderingPath();
         renderer.SetRenderingPath(RtPbrSurveyEngine::RenderingPath::Deferred);
         auto& engine = renderer.EngineForDebugTools();
@@ -142,14 +158,17 @@ namespace Tank::App
         {
             m_fluid->RecordParticles(cmd, output, args, capacity);
         });
-        engine.SetFluidGpuProducers([this](ID3D12GraphicsCommandList&) { return std::exchange(m_changed, false); }, {});
+        engine.SetFluidGpuProducers([this](ID3D12GraphicsCommandList&)
+        {
+            return !m_suspended && std::exchange(m_changed, false);
+        }, {});
         Engine::WaterMeshSettings water;
         water.extent = m_extent;
         for (unsigned axis = 0; axis < 3; ++axis)
             water.offset[axis] = -float(m_origin[axis]);
         water.splatRadius = 0.6f * area.spacing;
         engine.SetWaterMeshSettings(water);
-        engine.SetWaterSurfaceEnabled(true);
+        engine.SetWaterSurfaceEnabled(!m_suspended);
         return true;
     }
 
@@ -168,10 +187,49 @@ namespace Tank::App
         m_fluid.reset();
     }
 
+    void StageWater::UpdateActivity(RtPbrSurvey::SceneRenderer& renderer, const Physics::Vec3& position)
+    {
+        if (!m_adaptive)
+            return;
+
+        const float dx = (std::max)({m_wetMin[0] - position.x, position.x - m_wetMax[0], 0.0f});
+        const float dz = (std::max)({m_wetMin[1] - position.z, position.z - m_wetMax[1], 0.0f});
+        const float distance = std::hypot(dx, dz);
+        const float wakeDistance = m_hullReach + 0.8f;
+        if (m_suspended)
+        {
+            if (distance <= wakeDistance)
+            {
+                m_suspended = false;
+                m_changed = true;
+                m_outsideTicks = 0;
+                ++m_wakeCount;
+                renderer.EngineForDebugTools().SetWaterSurfaceEnabled(true);
+            }
+        }
+        else
+        {
+            constexpr unsigned holdTicks = 30; // 0.5 s at the host's fixed tick
+            m_outsideTicks = distance > wakeDistance + 0.5f ? m_outsideTicks + 1 : 0;
+            if (m_outsideTicks >= holdTicks)
+            {
+                m_suspended = true;
+                ++m_suspendCount;
+                renderer.EngineForDebugTools().SetWaterSurfaceEnabled(false);
+            }
+        }
+    }
+
     bool StageWater::Step(Physics::PhysicsWorld& world, std::uint32_t key, float seconds)
     {
         if (!m_fluid || m_failed || std::abs(seconds - FluidCoupling::FixedStep) > 1e-6f)
             return false;
+        if (m_suspended)
+        {
+            ++m_inactiveTicks;
+            m_lastPhase = m_wakeCount ? "sleep" : "standby";
+            return false; // Let the host advance its ordinary Jolt step.
+        }
         const JPH::BodyID body(key);
         // The solver validates the predicted oriented hull bounds and wall speed.
         // Coarse cells can produce force spikes near the sloped bed. Preserve track
@@ -216,6 +274,9 @@ namespace Tank::App
                           "peakForce=%.1f particles=%u/%u maxY=%.3f initialLevel=%.3f\n",
             pass ? "PASS" : "FAIL", m_fixedTicks, m_bodyTicks, m_wetTicks, m_fixedAfterWet,
             m_peakForce, stats.retained, stats.particles, stats.highestY + m_origin[1], m_initialLevel);
+        if (m_adaptive)
+            std::fprintf(log, "[PIC ACTIVITY] skips=%u wake=%u suspend=%u\n",
+                m_inactiveTicks, m_wakeCount, m_suspendCount);
         std::fflush(log);
         return pass;
     }

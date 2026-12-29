@@ -318,7 +318,7 @@ bool TrackedVehicleMode::InitializeStageWater(RtPbrSurvey::SceneRenderer& render
         return false;
     }
     return m_stageWater.Start(*m_waterGraphics, renderer, *m_manifestMap->water, m_manifestHitMeshes,
-        hull, m_mapLoadStatus, m_stageWaterProfile);
+        hull, m_mapLoadStatus, m_stageWaterProfile, m_stageWaterAdaptive);
 }
 #endif
 
@@ -877,6 +877,7 @@ void TrackedVehicleMode::Step(
 #ifdef TANK_ENABLE_FLUID
         if (m_stageWater.Active())
         {
+            m_stageWater.UpdateActivity(renderer, beforeStep.bodyPosition);
             m_test.Step(kPhysicsFixedDt, [this](auto& world, auto body, float dt)
             {
                 return m_stageWater.Step(world, body, dt);

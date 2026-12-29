@@ -43,11 +43,12 @@ public:
     bool Enter(RtPbrSurvey::SceneRenderer& renderer);
     void Exit(RtPbrSurvey::SceneRenderer& renderer);
 #ifdef TANK_ENABLE_FLUID
-    void SetWaterGraphics(GraphicsDevice& graphics, bool profile, bool dry)
+    void SetWaterGraphics(GraphicsDevice& graphics, bool profile, bool dry, bool adaptive)
     {
         m_waterGraphics = &graphics;
         m_stageWaterProfile = profile;
         m_stageWaterDry = dry;
+        m_stageWaterAdaptive = adaptive;
     }
     const Tank::App::StageWater& Water() const { return m_stageWater; }
     void SetWaterInlet(RtFluid::PicInletTarget target) { m_stageWater.SetInlet(target); }
@@ -247,6 +248,7 @@ private:
     Tank::App::StageWater m_stageWater;
     bool m_stageWaterProfile = false;
     bool m_stageWaterDry = false;
+    bool m_stageWaterAdaptive = false;
 #endif
     bool m_active = false;
     std::array<RtPbrSurvey::DebugLineHandle, 32> m_mortarRangeLines = {};

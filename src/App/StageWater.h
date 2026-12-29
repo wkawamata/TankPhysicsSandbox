@@ -15,13 +15,14 @@ namespace Tank::App
     public:
         bool Start(GraphicsDevice& graphics, RtPbrSurvey::SceneRenderer& renderer,
             const Map::WaterArea& area, std::span<const Map::HitTriangleMesh> meshes,
-            const Physics::TankShapeSettings& hull, std::string& error, bool timing);
+            const Physics::TankShapeSettings& hull, std::string& error, bool timing, bool adaptive);
+        void UpdateActivity(RtPbrSurvey::SceneRenderer& renderer, const Physics::Vec3& position);
         void Stop(RtPbrSurvey::SceneRenderer& renderer);
         bool Step(Physics::PhysicsWorld& world, std::uint32_t body, float seconds);
         bool Active() const noexcept { return m_fluid != nullptr; }
         bool Report(FILE* log);
         void SetInlet(RtFluid::PicInletTarget target) { if (m_fluid) m_fluid->SetInlet(target); }
-        FluidTickTiming LastTiming() const noexcept { return m_fluid ? m_fluid->LastTiming() : FluidTickTiming{}; }
+        FluidTickTiming LastTiming() const noexcept { return m_fluid && !m_suspended ? m_fluid->LastTiming() : FluidTickTiming{}; }
         const char* LastPhase() const noexcept { return m_lastPhase; }
         bool Failed() const noexcept { return m_failed; }
 
@@ -38,6 +39,15 @@ namespace Tank::App
         unsigned m_wetTicks = 0;
         unsigned m_fixedAfterWet = 0;
         const char* m_lastPhase = "fixed";
+        std::array<float, 2> m_wetMin{};
+        std::array<float, 2> m_wetMax{};
+        float m_hullReach = 0;
+        unsigned m_outsideTicks = 0;
+        unsigned m_inactiveTicks = 0;
+        unsigned m_wakeCount = 0;
+        unsigned m_suspendCount = 0;
+        bool m_adaptive = false;
+        bool m_suspended = false;
         bool m_changed = false;
         bool m_failed = false;
     };

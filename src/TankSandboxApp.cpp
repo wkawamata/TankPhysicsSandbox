@@ -196,10 +196,11 @@ void TankSandboxApp::ParseCommandLineArgs(WCHAR* argv[], int argc)
             m_wideWaterDemo = arg == L"--stage-wide-river" ? WideWaterDemo::River : WideWaterDemo::Pond;
         else if (arg == L"--stage-wide-hybrid")
             m_wideWaterDemo = WideWaterDemo::Hybrid;
-        else if (arg == L"--stage-wide-boundary")
+        else if (arg == L"--stage-wide-boundary" || arg == L"--stage-wide-adaptive")
         {
             m_wideWaterDemo = WideWaterDemo::Hybrid;
             m_widePicInlet = true;
+            m_adaptivePic = arg == L"--stage-wide-adaptive";
         }
         else if (arg == L"--no-wide-waves")
             m_wideWavesEnabled = false;
@@ -2834,7 +2835,7 @@ void TankSandboxApp::EnterTrackedVehicleMode()
         m_trackedVehicleMode.ActiveMapName() == "RiverCrossing";
     const bool hybrid = wide && m_wideWaterDemo == WideWaterDemo::Hybrid && !m_stageWaterProfileDry;
     m_trackedVehicleMode.SetWaterGraphics(m_graphicsDevice, m_stageWaterProfile,
-        m_stageWaterProfileDry || (wide && !hybrid));
+        m_stageWaterProfileDry || (wide && !hybrid), hybrid && m_adaptivePic);
     if (m_stageWaterProfileDry)
         m_sceneRenderer.SetRenderingPath(RtPbrSurveyEngine::RenderingPath::Deferred);
 #endif
@@ -2891,7 +2892,7 @@ void TankSandboxApp::EnterTrackedVehicleMode()
         if (m_logFile)
             std::fprintf(m_logFile, "[WATER PROFILE] viewport=%ux%u vsync=%s mode=%s\n",
                 m_windowInfo.width, m_windowInfo.height, engine.VSyncEnabled() ? "on" : "off",
-                hybrid ? (m_widePicInlet ? "inlet" : "hybrid") :
+                hybrid ? (m_adaptivePic ? "adaptive" : (m_widePicInlet ? "inlet" : "hybrid")) :
                     (wide ? "wide" : (m_stageWaterProfileDry ? "dry" : "water")));
     }
 #endif
