@@ -202,6 +202,12 @@ void TankSandboxApp::ParseCommandLineArgs(WCHAR* argv[], int argc)
             m_widePicInlet = true;
             m_adaptivePic = arg == L"--stage-wide-adaptive";
         }
+        else if (arg == L"--stage-wide-feedback")
+        {
+            m_wideWaterDemo = WideWaterDemo::Hybrid;
+            m_widePicInlet = true;
+            m_widePicOutlet = true;
+        }
         else if (arg == L"--no-wide-waves")
             m_wideWavesEnabled = false;
         else if (arg == L"--no-stage-foam")
@@ -2737,10 +2743,16 @@ void TankSandboxApp::UpdateWideWater()
     if (state.timeSeconds < surface.time)
     {
         surface.waves = {};
+        surface.outletWave = false;
+        m_outletWaveSent = m_outletWaveReached = false;
         m_wideWasWet = false;
         m_widePassedPicBounds = false;
     }
     surface.time = state.timeSeconds;
+    for (unsigned i = 0; i < surface.waves.size(); ++i)
+        if (surface.waves[i].amplitude > 0)
+            surface.waves[i].age = surface.time - m_wideWaveStart[i];
+
     if (m_wideWavesEnabled)
     {
         const auto& pos = state.bodyPosition;
@@ -2761,20 +2773,18 @@ void TankSandboxApp::UpdateWideWater()
         };
         if (wet && !m_wideWasWet)
         {
-            surface.waves[1] = {};
+            if (!surface.outletWave)
+                surface.waves[1] = {};
             m_widePassedPicBounds = false;
             emit(0);
         }
-        else if (wet && speed > 0.5f && surface.waves[1].amplitude == 0 &&
+        else if (!m_widePicOutlet && wet && speed > 0.5f && surface.waves[1].amplitude == 0 &&
                  surface.time - m_wideWaveStart[0] >= 0.5f)
         {
             emit(1);
         }
         m_wideWasWet = wet;
 
-        for (unsigned i = 0; i < surface.waves.size(); ++i)
-            if (surface.waves[i].amplitude > 0)
-                surface.waves[i].age = surface.time - m_wideWaveStart[i];
         const auto& first = surface.waves.front();
         const float reach = std::abs(first.center[1]) + first.age * Engine::WideWaterSurface::WaveSpeed;
         if (first.amplitude > 0 && reach > 4.0f && !m_widePassedPicBounds)
@@ -2794,9 +2804,10 @@ void TankSandboxApp::UpdateWideWater()
         float flowDelta = 0;
         for (float x : {-1.0f, 0.0f, 1.0f})
         {
-            for (const auto& wave : surface.waves)
+            for (unsigned i = 0; i < surface.waves.size(); ++i)
             {
-                if (wave.amplitude <= 0)
+                const auto& wave = surface.waves[i];
+                if ((i == 1 && surface.outletWave) || wave.amplitude <= 0)
                     continue;
                 const float dz = inletZ - wave.center[1];
                 const float distance = std::hypot(x - wave.center[0], dz);
@@ -2820,6 +2831,37 @@ void TankSandboxApp::UpdateWideWater()
             std::fprintf(m_logFile, "[PIC INLET] step=%d height=%.4f flow-z=%.4f\n",
                 state.stepIndex, inlet.height, inlet.flowZ);
     }
+    if (m_widePicOutlet && surface.overlayPic)
+    {
+        const auto& water = m_trackedVehicleMode.Water();
+        if (const auto sample = water.LastOutlet())
+        {
+            if (m_logFile)
+                std::fprintf(m_logFile, "[PIC OUTLET] step=%d height=%.4f speed=%.4f samples=%.0f\n",
+                    state.stepIndex, sample->height, sample->outwardSpeed, sample->samples);
+            const float rise = sample->height - surface.level;
+            if (!m_outletWaveSent && water.HasWetContact() && sample->samples >= 8 &&
+                rise > 0.012f && sample->outwardSpeed > 0.025f)
+            {
+                constexpr float outletZ = 4.0f;
+                const float amplitude = std::clamp(0.65f * rise + 0.1f * sample->outwardSpeed, 0.04f, 0.22f);
+                surface.waves[1] = {{0.0f, outletZ}, 0, amplitude};
+                m_wideWaveStart[1] = surface.time;
+                surface.outletWave = m_outletWaveSent = true;
+                if (m_logFile)
+                    std::fprintf(m_logFile, "[PIC WAVE] emitted step=%d at-z=%.3f amplitude=%.4f\n",
+                        state.stepIndex, outletZ, amplitude);
+            }
+        }
+        if (m_outletWaveSent && !m_outletWaveReached &&
+            surface.waves[1].age * Engine::WideWaterSurface::WaveSpeed >= 2.0f)
+        {
+            m_outletWaveReached = true;
+            if (m_logFile)
+                std::fprintf(m_logFile, "[PIC WAVE] reached step=%d z=%.3f\n", state.stepIndex,
+                    surface.waves[1].center[1] + surface.waves[1].age * Engine::WideWaterSurface::WaveSpeed);
+        }
+    }
     m_sceneRenderer.EngineForDebugTools().SetWideWater(surface);
 }
 #endif
@@ -2830,12 +2872,13 @@ void TankSandboxApp::EnterTrackedVehicleMode()
     auto& waterRenderer = m_sceneRenderer.EngineForDebugTools();
     m_wideSurface.reset();
     m_wideWasWet = m_widePassedPicBounds = false;
+    m_outletWaveSent = m_outletWaveReached = false;
     waterRenderer.SetWideWater(std::nullopt);
     const bool wide = m_wideWaterDemo != WideWaterDemo::None &&
         m_trackedVehicleMode.ActiveMapName() == "RiverCrossing";
     const bool hybrid = wide && m_wideWaterDemo == WideWaterDemo::Hybrid && !m_stageWaterProfileDry;
     m_trackedVehicleMode.SetWaterGraphics(m_graphicsDevice, m_stageWaterProfile,
-        m_stageWaterProfileDry || (wide && !hybrid), hybrid && m_adaptivePic);
+        m_stageWaterProfileDry || (wide && !hybrid), hybrid && m_adaptivePic, hybrid && m_widePicOutlet);
     if (m_stageWaterProfileDry)
         m_sceneRenderer.SetRenderingPath(RtPbrSurveyEngine::RenderingPath::Deferred);
 #endif
@@ -2892,7 +2935,7 @@ void TankSandboxApp::EnterTrackedVehicleMode()
         if (m_logFile)
             std::fprintf(m_logFile, "[WATER PROFILE] viewport=%ux%u vsync=%s mode=%s\n",
                 m_windowInfo.width, m_windowInfo.height, engine.VSyncEnabled() ? "on" : "off",
-                hybrid ? (m_adaptivePic ? "adaptive" : (m_widePicInlet ? "inlet" : "hybrid")) :
+                hybrid ? (m_widePicOutlet ? "feedback" : (m_adaptivePic ? "adaptive" : (m_widePicInlet ? "inlet" : "hybrid"))) :
                     (wide ? "wide" : (m_stageWaterProfileDry ? "dry" : "water")));
     }
 #endif

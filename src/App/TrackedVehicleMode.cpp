@@ -318,7 +318,7 @@ bool TrackedVehicleMode::InitializeStageWater(RtPbrSurvey::SceneRenderer& render
         return false;
     }
     return m_stageWater.Start(*m_waterGraphics, renderer, *m_manifestMap->water, m_manifestHitMeshes,
-        hull, m_mapLoadStatus, m_stageWaterProfile, m_stageWaterAdaptive);
+        hull, m_mapLoadStatus, m_stageWaterProfile, m_stageWaterAdaptive, m_stageWaterOutlet);
 }
 #endif
 

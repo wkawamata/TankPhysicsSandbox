@@ -4,6 +4,7 @@
 #include <Jolt/Physics/Body/BodyID.h>
 #include "RtFluid/PicPressureReadback.h"
 #include <span>
+#include <optional>
 
 namespace Tank::Physics
 {
@@ -52,6 +53,8 @@ namespace Tank::App
         [[nodiscard]] HRESULT ReadWaterStats(FluidWaterStats& stats) noexcept;
         [[nodiscard]] HRESULT EnableTiming(ID3D12Device& device) noexcept;
         const FluidTickTiming& LastTiming() const noexcept { return m_timing; }
+        [[nodiscard]] HRESULT EnableOutlet(ID3D12Device& device, float referenceLevel) noexcept;
+        std::optional<RtFluid::PicOutletSample> LastOutlet() const noexcept { return m_outletSample; }
         const RtFluid::PicPressureImpulse& LastPressure() const noexcept { return m_lastPressure; }
         const RtFluid::PicPressureImpulse& LastRawPressure() const noexcept { return m_lastRawPressure; }
         float LastPressureScale() const noexcept { return m_lastPressureScale; }
@@ -75,6 +78,8 @@ namespace Tank::App
         [[nodiscard]] HRESULT Submit(bool profile = false) noexcept;
         void BeginTickTiming() noexcept;
         [[nodiscard]] HRESULT FinishTick() noexcept;
+        void RecordOutletCopy() noexcept;
+        void ReadOutletSample() noexcept;
         void StepWorld(Physics::PhysicsWorld& world, float dt) noexcept;
 
         RtFluid::PicSimulation m_simulation;
@@ -86,6 +91,11 @@ namespace Tank::App
         Microsoft::WRL::ComPtr<ID3D12Resource> m_seed;
         Microsoft::WRL::ComPtr<ID3D12QueryHeap> m_timer;
         Microsoft::WRL::ComPtr<ID3D12Resource> m_timerReadback;
+        Microsoft::WRL::ComPtr<ID3D12Resource> m_outletGpu;
+        Microsoft::WRL::ComPtr<ID3D12Resource> m_outletReadback;
+        std::optional<RtFluid::PicOutletSample> m_outletSample;
+        float m_referenceLevel = 0;
+        bool m_outletPending = false;
         UINT64 m_timerFrequency = 0;
         FluidTickTiming m_timing;
         RtFluid::PicPressureImpulse m_lastPressure{};

@@ -159,10 +159,73 @@ namespace Tank::App
         }
     }
 
+    HRESULT FluidCoupling::EnableOutlet(ID3D12Device& device, float referenceLevel) noexcept
+    {
+        if (!std::isfinite(referenceLevel) || referenceLevel <= 0)
+            return E_INVALIDARG;
+        D3D12_HEAP_PROPERTIES heap{};
+        heap.CreationNodeMask = heap.VisibleNodeMask = 1;
+        heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+        D3D12_RESOURCE_DESC buffer{};
+        buffer.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+        buffer.Width = sizeof(RtFluid::PicOutletSample);
+        buffer.Height = buffer.DepthOrArraySize = buffer.MipLevels = buffer.SampleDesc.Count = 1;
+        buffer.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        buffer.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+        HRESULT hr = device.CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &buffer,
+            D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr, IID_PPV_ARGS(&m_outletGpu));
+        if (FAILED(hr))
+            return hr;
+
+        heap.Type = D3D12_HEAP_TYPE_READBACK;
+        buffer.Flags = D3D12_RESOURCE_FLAG_NONE;
+        m_referenceLevel = referenceLevel;
+        return device.CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &buffer,
+            D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&m_outletReadback));
+    }
+
+    void FluidCoupling::RecordOutletCopy() noexcept
+    {
+        m_outletSample.reset();
+        m_outletPending = m_outletReadback && m_tick % 6 == 0;
+        if (!m_outletPending)
+            return;
+        m_simulation.RecordOutletSample(*m_commands.Get(), *m_outletGpu.Get(), m_referenceLevel);
+        D3D12_RESOURCE_BARRIER barrier{};
+        barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        barrier.Transition = {m_outletGpu.Get(), D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+            D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE};
+        m_commands->ResourceBarrier(1, &barrier);
+        m_commands->CopyResource(m_outletReadback.Get(), m_outletGpu.Get());
+        std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
+        m_commands->ResourceBarrier(1, &barrier);
+    }
+
+    void FluidCoupling::ReadOutletSample() noexcept
+    {
+        if (!m_outletPending)
+            return;
+        const D3D12_RANGE read{0, sizeof(RtFluid::PicOutletSample)};
+        const D3D12_RANGE noWrite{};
+        void* mapped = nullptr;
+        if (SUCCEEDED(m_outletReadback->Map(0, &read, &mapped)))
+        {
+            m_outletSample = *static_cast<const RtFluid::PicOutletSample*>(mapped);
+            m_outletReadback->Unmap(0, &noWrite);
+        }
+        m_outletPending = false;
+    }
+
     HRESULT FluidCoupling::FinishTick() noexcept
     {
+        RecordOutletCopy();
         if (!m_timer)
-            return Submit();
+        {
+            const HRESULT hr = Submit();
+            if (SUCCEEDED(hr))
+                ReadOutletSample();
+            return hr;
+        }
 
         m_commands->EndQuery(m_timer.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 1);
         m_commands->ResolveQueryData(m_timer.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0, 2, m_timerReadback.Get(), 0);
@@ -170,6 +233,7 @@ namespace Tank::App
         if (FAILED(hr))
             return hr;
 
+        ReadOutletSample();
         const D3D12_RANGE read{0, 2 * sizeof(UINT64)};
         void* mapped = nullptr;
         hr = m_timerReadback->Map(0, &read, &mapped);

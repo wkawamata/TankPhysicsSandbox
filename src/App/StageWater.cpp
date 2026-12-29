@@ -80,7 +80,7 @@ namespace Tank::App
 
     bool StageWater::Start(GraphicsDevice& graphics, RtPbrSurvey::SceneRenderer& renderer,
         const Map::WaterArea& area, std::span<const Map::HitTriangleMesh> meshes,
-        const Physics::TankShapeSettings& hull, std::string& error, bool timing, bool adaptive)
+        const Physics::TankShapeSettings& hull, std::string& error, bool timing, bool adaptive, bool outletFeedback)
     {
         Stop(renderer);
         const auto heights = RasterizeBed(area, meshes);
@@ -122,6 +122,11 @@ namespace Tank::App
         if (timing && FAILED(fluid->EnableTiming(*graphics.Device())))
         {
             error = "Could not initialize the stage water GPU timer.";
+            return false;
+        }
+        if (outletFeedback && FAILED(fluid->EnableOutlet(*graphics.Device(), area.surfaceY - area.origin[1])))
+        {
+            error = "Could not initialize the PIC outlet probe.";
             return false;
         }
         fluid->SetPaused(false);

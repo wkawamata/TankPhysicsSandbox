@@ -180,6 +180,9 @@ private:
     bool m_wideWavesEnabled = true;
     bool m_widePicInlet = false;
     bool m_adaptivePic = false;
+    bool m_widePicOutlet = false;
+    bool m_outletWaveSent = false;
+    bool m_outletWaveReached = false;
     bool m_wideWasWet = false;
     bool m_widePassedPicBounds = false;
     std::optional<Engine::WideWaterSurface> m_wideSurface;

@@ -15,7 +15,7 @@ namespace Tank::App
     public:
         bool Start(GraphicsDevice& graphics, RtPbrSurvey::SceneRenderer& renderer,
             const Map::WaterArea& area, std::span<const Map::HitTriangleMesh> meshes,
-            const Physics::TankShapeSettings& hull, std::string& error, bool timing, bool adaptive);
+            const Physics::TankShapeSettings& hull, std::string& error, bool timing, bool adaptive, bool outletFeedback);
         void UpdateActivity(RtPbrSurvey::SceneRenderer& renderer, const Physics::Vec3& position);
         void Stop(RtPbrSurvey::SceneRenderer& renderer);
         bool Step(Physics::PhysicsWorld& world, std::uint32_t body, float seconds);
@@ -25,6 +25,11 @@ namespace Tank::App
         FluidTickTiming LastTiming() const noexcept { return m_fluid && !m_suspended ? m_fluid->LastTiming() : FluidTickTiming{}; }
         const char* LastPhase() const noexcept { return m_lastPhase; }
         bool Failed() const noexcept { return m_failed; }
+        bool HasWetContact() const noexcept { return m_wetTicks != 0; }
+        std::optional<RtFluid::PicOutletSample> LastOutlet() const noexcept
+        {
+            return m_fluid && !m_suspended ? m_fluid->LastOutlet() : std::nullopt;
+        }
 
     private:
         std::unique_ptr<FluidCoupling> m_fluid;
