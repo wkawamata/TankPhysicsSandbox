@@ -1366,17 +1366,22 @@ void MapEditorMode::DrawWideWaterOutline(const Engine::CameraState& camera) cons
 {
     if (!m_map.IsOpen() || !m_wideWaterPanelOpen || m_wideWaterSelectedId.empty()) return;
     const auto& area = m_wideWaterDraft;
-    if (area.shape == Tank::Map::WideWaterShape::RiverSpline || !CanPreviewWideWater(area)) return;
+    const bool spline = area.shape == Tank::Map::WideWaterShape::RiverSpline;
+    if (!std::isfinite(area.surfaceY) || (!spline && !CanPreviewWideWater(area))) return;
 
     using namespace DirectX;
     const auto* viewport = ImGui::GetMainViewport();
     if (viewport->Size.x <= 0.0f || viewport->Size.y <= 0.0f) return;
     const auto viewProjection = Engine::CreateCameraViewMatrix(camera) *
         Engine::CreateCameraProjectionMatrix(camera, viewport->Size.x / viewport->Size.y);
+    const auto projectWorld = [&](float x, float z)
+    {
+        return XMVector4Transform(XMVectorSet(x, area.surfaceY, z, 1.0f), viewProjection);
+    };
     const auto project = [&](float x, float z)
     {
-        return XMVector4Transform(XMVectorSet(area.centerXZ[0] + x * area.halfSizeXZ[0], area.surfaceY,
-            area.centerXZ[1] + z * area.halfSizeXZ[1], 1.0f), viewProjection);
+        return projectWorld(area.centerXZ[0] + x * area.halfSizeXZ[0],
+            area.centerXZ[1] + z * area.halfSizeXZ[1]);
     };
     const auto toScreen = [&](FXMVECTOR p)
     {
@@ -1407,6 +1412,57 @@ void MapEditorMode::DrawWideWaterOutline(const Engine::CameraState& camera) cons
         if (XMVectorGetW(clippedStart) <= 0.0f || XMVectorGetW(clippedEnd) <= 0.0f) return;
         drawList->AddLine(toScreen(clippedStart), toScreen(clippedEnd), color, 2.0f);
     };
+    if (spline)
+    {
+        const auto samples = Tank::Map::SampleRiverSpline(area.controlPoints);
+        if (!samples) return;
+        constexpr ImU32 bankColor = IM_COL32(65, 215, 255, 255);
+        constexpr ImU32 centerColor = IM_COL32(142, 200, 220, 255);
+        constexpr ImU32 flowColor = IM_COL32(255, 211, 92, 255);
+        const auto bank = [&](size_t i, float side)
+        {
+            const auto& point = (*samples)[i];
+            const auto& a = (*samples)[i == 0 ? 0 : i - 1].centerXZ;
+            const auto& b = (*samples)[std::min(i + 1, samples->size() - 1)].centerXZ;
+            const float dx = b[0] - a[0], dz = b[1] - a[1];
+            const float length = std::hypot(dx, dz);
+            const float width = length > 0.0f ? side * point.halfWidth / length : 0.0f;
+            return projectWorld(point.centerXZ[0] - dz * width, point.centerXZ[1] + dx * width);
+        };
+        for (size_t i = 1; i < samples->size(); ++i)
+        {
+            const auto& a = (*samples)[i - 1].centerXZ;
+            const auto& b = (*samples)[i].centerXZ;
+            drawSegment(projectWorld(a[0], a[1]), projectWorld(b[0], b[1]), centerColor);
+            for (const float side : {-1.0f, 1.0f})
+                drawSegment(bank(i - 1, side), bank(i, side), bankColor);
+        }
+        if (!std::isfinite(area.flowZ) || area.flowZ == 0.0f) return;
+        const float direction = std::copysign(1.0f, area.flowZ);
+        for (int marker = 1; marker <= 3; ++marker)
+        {
+            const auto& a = (*samples)[0];
+            const float along = std::lerp(a.distanceAlong, samples->back().distanceAlong, marker / 4.0f);
+            const auto next = std::lower_bound(samples->begin() + 1, samples->end(), along,
+                [](const auto& sample, float target) { return sample.distanceAlong < target; });
+            if (next == samples->end()) continue;
+            const auto& previous = *(next - 1);
+            const float segmentLength = next->distanceAlong - previous.distanceAlong;
+            if (segmentLength <= 0.0f) continue;
+            const float t = (along - previous.distanceAlong) / segmentLength;
+            const float x = std::lerp(previous.centerXZ[0], next->centerXZ[0], t);
+            const float z = std::lerp(previous.centerXZ[1], next->centerXZ[1], t);
+            const float dx = (next->centerXZ[0] - previous.centerXZ[0]) / segmentLength * direction;
+            const float dz = (next->centerXZ[1] - previous.centerXZ[1]) / segmentLength * direction;
+            const float length = std::min(2.0f, std::lerp(previous.halfWidth, next->halfWidth, t) * 0.5f);
+            const auto tip = projectWorld(x + dx * length, z + dz * length);
+            drawSegment(projectWorld(x - dx * length, z - dz * length), tip, flowColor);
+            drawSegment(projectWorld(x - dz * length * 0.45f, z + dx * length * 0.45f), tip, flowColor);
+            drawSegment(projectWorld(x + dz * length * 0.45f, z - dx * length * 0.45f), tip, flowColor);
+        }
+        return;
+    }
+
     // The map stores signed flow along world Z. Keep the marker inside both shapes.
     if (std::isfinite(area.flowZ) && area.flowZ != 0.0f)
     {
@@ -1611,30 +1667,84 @@ void MapEditorMode::DrawWideWaterSettings()
         [this](const auto& area) { return area.id == m_wideWaterSelectedId; });
     if (selected == map.wideWater.end()) return;
 
-    if (selected->shape == WideWaterShape::RiverSpline)
-    {
-        ImGui::Text("River spline (%zu control points)", selected->controlPoints.size());
-        return;
-    }
     ImGui::PushID("WideWaterSettings");
     auto& draft = m_wideWaterDraft;
     ImGui::InputText("ID", &draft.id);
-    int shape = draft.shape == WideWaterShape::Ellipse ? 1 : 0;
-    if (ImGui::Combo("Shape", &shape, "Rectangle\0Ellipse\0"))
-        draft.shape = shape == 1 ? WideWaterShape::Ellipse : WideWaterShape::Rectangle;
-    ImGui::InputFloat2("Center XZ (m)", draft.centerXZ.data());
-    ImGui::InputFloat2("Half size XZ (m)", draft.halfSizeXZ.data());
+    if (draft.shape != WideWaterShape::RiverSpline)
+    {
+        int shape = draft.shape == WideWaterShape::Ellipse ? 1 : 0;
+        if (ImGui::Combo("Shape", &shape, "Rectangle\0Ellipse\0"))
+            draft.shape = shape == 1 ? WideWaterShape::Ellipse : WideWaterShape::Rectangle;
+        ImGui::InputFloat2("Center XZ (m)", draft.centerXZ.data());
+        ImGui::InputFloat2("Half size XZ (m)", draft.halfSizeXZ.data());
+        if (draft.shape == WideWaterShape::Rectangle)
+        {
+            ImGui::BeginDisabled(!CanPreviewWideWater(draft));
+            if (ImGui::Button("Convert to River Spline"))
+            {
+                draft.shape = WideWaterShape::RiverSpline;
+                draft.controlPoints = {
+                    {{draft.centerXZ[0], draft.centerXZ[1] - draft.halfSizeXZ[1]}, draft.halfSizeXZ[0]},
+                    {{draft.centerXZ[0], draft.centerXZ[1] + draft.halfSizeXZ[1]}, draft.halfSizeXZ[0]}
+                };
+                draft.centerXZ = {};
+                draft.halfSizeXZ = {1.0f, 1.0f};
+            }
+            ImGui::EndDisabled();
+        }
+    }
+    const bool spline = draft.shape == WideWaterShape::RiverSpline;
+    if (spline)
+    {
+        auto& points = draft.controlPoints;
+        std::optional<size_t> removePoint;
+        std::optional<std::pair<size_t, size_t>> movePoint;
+        for (size_t i = 0; i < points.size(); ++i)
+        {
+            ImGui::PushID(static_cast<int>(i));
+            ImGui::SeparatorText(("Point " + std::to_string(i + 1)).c_str());
+            ImGui::InputFloat2("Center XZ (m)", points[i].centerXZ.data());
+            ImGui::InputFloat("Half width (m)", &points[i].halfWidth);
+            ImGui::BeginDisabled(i == 0);
+            if (ImGui::SmallButton("Move Up")) movePoint = {{i, i - 1}};
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            ImGui::BeginDisabled(i + 1 == points.size());
+            if (ImGui::SmallButton("Move Down")) movePoint = {{i, i + 1}};
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            ImGui::BeginDisabled(points.size() <= 2);
+            if (ImGui::SmallButton("Remove Point")) removePoint = i;
+            ImGui::EndDisabled();
+            ImGui::PopID();
+        }
+        if (removePoint) points.erase(points.begin() + *removePoint);
+        else if (movePoint) std::swap(points[movePoint->first], points[movePoint->second]);
+        ImGui::BeginDisabled(points.size() >= Tank::Map::MaxRiverControlPoints);
+        if (ImGui::Button("Add Point"))
+        {
+            auto point = points.back();
+            const auto& previous = points[points.size() - 2];
+            for (size_t axis = 0; axis < 2; ++axis)
+                point.centerXZ[axis] += (point.centerXZ[axis] - previous.centerXZ[axis]) * 0.5f;
+            points.push_back(point);
+        }
+        ImGui::EndDisabled();
+    }
     ImGui::InputFloat("Water level Y (m)", &draft.surfaceY);
-    ImGui::InputFloat("Flow Z (m/s)", &draft.flowZ);
+    ImGui::InputFloat(spline ? "Flow along river (m/s)" : "Flow Z (m/s)", &draft.flowZ);
+    const bool validSpline = !spline || Tank::Map::SampleRiverSpline(draft.controlPoints).has_value();
+    if (!validSpline) ImGui::TextWrapped("Enter valid positions and positive widths for the river points.");
+    if (spline && draft != *selected && ImGui::Button("Revert Draft")) draft = *selected;
 
     const bool isDefault = map.defaultWideWater == selected->id;
-    ImGui::BeginDisabled(draft == *selected);
+    ImGui::BeginDisabled(draft == *selected || !validSpline);
     const bool apply = ImGui::Button("Apply Water Settings");
     ImGui::EndDisabled();
     ImGui::SameLine();
     const bool remove = ImGui::Button("Remove Water");
     const bool toggleDefault = ImGui::Button(isDefault ? "Clear Default" : "Set as Default");
-    ImGui::BeginDisabled(!CanPreviewWideWater(draft));
+    ImGui::BeginDisabled(spline || !CanPreviewWideWater(draft));
     m_wideWaterFocusRequested = ImGui::Button("Focus Water");
     ImGui::EndDisabled();
     ImGui::TextWrapped("Apply changes, then Save to use them in gameplay.");

@@ -43,3 +43,11 @@ VS2022 x64 Release with Fluid enabled built successfully. TankMap.Manifest and T
 Select **Curved River** in the Tracked Vehicle map list. Its five control points define an S bend with variable width. The renderer clips the wide-water surface to MapCore's sampled centerline. The shader uses distance along the curve for ripple advection and tests opaque scene depth against the water. Buffer uploads occur when the applied river changes. Terrain and rectangle water retain their existing paths.
 
 VS2022 Release x64 with Fluid enabled built successfully, including HLSL. The manifest and map Undo/Redo tests passed. Curved River and the legacy Wide River were launched and captured successfully, and both processes exited after capture. GPU pass timing was not measured. The curve is available in Deferred gameplay; control point editing, path tracing, and local PIC blending remain pending.
+
+## Edit river controls
+
+Open **Curved River** in **Map Editor > Map List** and select **winding-river** under **Wide Water**. Edit each control point's XZ position and half width, append, remove or reorder points, and set signed flow and water level. To start with a straight river, select a rectangle and choose **Convert to River Spline**. Its centerline and widths seed the draft. **Revert Draft** restores the last applied spline settings.
+
+The viewport draws the sampled centerline and both bank guides, with arrows pointing in the draft flow direction. The guides are an editing aid and do not show the rounded ends of the rendered surface. Apply commits the whole draft as one undoable operation; Save persists it. Focus Water is currently available on the legacy shapes.
+
+VS2022 x64 Release with Fluid enabled built successfully. TankMap.Manifest and TankApp.MapUndoHistory passed, including changing a Curved River control point and flow together, Undo/Redo, save and reopen. Interactive GUI verification and screenshots were not performed.
