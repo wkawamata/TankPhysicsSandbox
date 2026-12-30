@@ -2899,8 +2899,9 @@ void TankSandboxApp::UpdateWideWater()
                 std::fprintf(m_logFile, "[PIC OUTLET] step=%d height=%.4f speed=%.4f samples=%.0f\n",
                     state.stepIndex, sample->height, sample->outwardSpeed, sample->samples);
             const float rise = patch->origin[1] + sample->height - surface.level;
+            const float minOutletSpeed = m_wideRiverSamples.empty() ? 0.025f : 0.01f;
             if (!m_outletWaveSent && water.HasWetContact() && sample->samples >= 8 &&
-                rise > 0.012f && sample->outwardSpeed > 0.025f)
+                rise > 0.012f && sample->outwardSpeed > minOutletSpeed)
             {
                 const float outletZ = patchMaxZ;
                 const float amplitude = std::clamp(0.65f * rise + 0.1f * sample->outwardSpeed, 0.04f, 0.22f);
@@ -2917,8 +2918,13 @@ void TankSandboxApp::UpdateWideWater()
         {
             m_outletWaveReached = true;
             if (m_logFile)
-                std::fprintf(m_logFile, "[PIC WAVE] reached step=%d z=%.3f\n", state.stepIndex,
-                    surface.waves[1].center[1] + surface.waves[1].age * Engine::WideWaterSurface::WaveSpeed);
+            {
+                const auto& wave = surface.waves[1];
+                const float reach = wave.age * Engine::WideWaterSurface::WaveSpeed;
+                std::fprintf(m_logFile, "[PIC WAVE] reached step=%d z=%.3f x=%.3f\n", state.stepIndex,
+                    wave.center[1] + reach * surface.outletDirectionXZ[1],
+                    wave.center[0] + reach * surface.outletDirectionXZ[0]);
+            }
         }
     }
     m_sceneRenderer.EngineForDebugTools().SetWideWater(surface);
@@ -2972,15 +2978,32 @@ void TankSandboxApp::EnterTrackedVehicleMode()
     }
     const bool wide = area != nullptr;
     const bool hybrid = wide && m_wideWaterDemo == WideWaterDemo::Hybrid && !m_stageWaterProfileDry;
-    if (hybrid && spline && m_widePicOutlet)
-    {
-        m_customMapStatus = "Directional PIC outlet is not available for river splines yet.";
-        return;
-    }
     if (hybrid && (!patch || std::abs(area->surfaceY - patch->surfaceY) > 0.001f))
     {
         m_customMapStatus = "Hybrid water requires a local PIC volume at the same surface level.";
         return;
+    }
+    std::array<float, 2> outletDirection{0.0f, 1.0f};
+    if (hybrid && spline && m_widePicOutlet)
+    {
+        const float outletX = patch->origin[0] + 0.5f * patch->spacing * patch->cells[0];
+        const float outletZ = patch->origin[2] + patch->spacing * patch->cells[2];
+        const auto outlet = Tank::Map::LocateOnRiver(m_wideRiverSamples, {outletX, outletZ});
+        if (!outlet || !outlet->IsInside())
+        {
+            m_customMapStatus = "The PIC outlet center must be inside the river spline.";
+            return;
+        }
+        const float direction = std::copysign(1.0f, area->flowZ);
+        outletDirection = {outlet->tangentXZ[0] * direction, outlet->tangentXZ[1] * direction};
+        if (outletDirection[1] <= 0.0f)
+        {
+            m_customMapStatus = "The river must flow out of the positive-Z face of the PIC volume.";
+            return;
+        }
+        if (m_logFile)
+            std::fprintf(m_logFile, "[SPLINE PIC OUTLET] x=%.3f z=%.3f downstream=(%.4f,%.4f)\n",
+                outletX, outletZ, outletDirection[0], outletDirection[1]);
     }
     m_widePicBaseFlowZ = wide ? area->flowZ : 0.0f;
     if (hybrid && spline && m_widePicInlet)
@@ -3062,6 +3085,7 @@ void TankSandboxApp::EnterTrackedVehicleMode()
             }
             m_wideSurface->riverSamples = std::move(samples);
         }
+        m_wideSurface->outletDirectionXZ = outletDirection;
         m_wideSurface->overlayPic = hybrid;
         if (hybrid && m_widePicInlet)
             m_trackedVehicleMode.SetWaterInlet({m_wideSurface->level - patch->origin[1], m_widePicBaseFlowZ});
