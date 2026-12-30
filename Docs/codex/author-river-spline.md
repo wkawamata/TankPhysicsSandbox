@@ -37,3 +37,9 @@ VS2022 x64 Release built MapManifestTests. TankMap.Manifest passed with cases fo
 The `riverSpline` shape saves ordered control points as `centerXZ` and `halfWidth`, together with the water level and signed `flowZ` field. For splines, the sign refers to the order of the points. The legacy rectangle and ellipse schema keeps its existing fields. Invalid widths and unsampleable centerlines are rejected on load and save.
 
 VS2022 x64 Release with Fluid enabled built successfully. TankMap.Manifest and TankApp.MapUndoHistory passed, including the spline round-trip, rejection of invalid width, and legacy map editing. The Map Editor currently lists saved splines and their point count. Control point editing and Deferred rendering remain pending. An attempt to play a map with a selected spline reports that the renderer does not yet support it.
+
+## Deferred drawing
+
+Select **Curved River** in the Tracked Vehicle map list. Its five control points define an S bend with variable width. The renderer clips the wide-water surface to MapCore's sampled centerline. The shader uses distance along the curve for ripple advection and tests opaque scene depth against the water. Buffer uploads occur when the applied river changes. Terrain and rectangle water retain their existing paths.
+
+VS2022 Release x64 with Fluid enabled built successfully, including HLSL. The manifest and map Undo/Redo tests passed. Curved River and the legacy Wide River were launched and captured successfully, and both processes exited after capture. GPU pass timing was not measured. The curve is available in Deferred gameplay; control point editing, path tracing, and local PIC blending remain pending.

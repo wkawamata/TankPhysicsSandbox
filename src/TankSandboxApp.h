@@ -187,6 +187,7 @@ private:
     float m_wideLastContact = -1.0f;
     bool m_widePassedPicBounds = false;
     std::optional<Engine::WideWaterSurface> m_wideSurface;
+    std::vector<Tank::Map::RiverSample> m_wideRiverSamples;
     std::array<float, 2> m_wideWaveStart{};
     void UpdateWideWater();
     bool m_stageFoam = true;

@@ -2804,7 +2804,10 @@ void TankSandboxApp::UpdateWideWater()
                 continue;
             const float x = (wheel.contactPosition.x - surface.center[0]) / surface.halfSize[0];
             const float z = (wheel.contactPosition.z - surface.center[1]) / surface.halfSize[1];
-            if (surface.ellipse ? x * x + z * z < 1 : std::abs(x) < 1 && std::abs(z) < 1)
+            const auto river = Tank::Map::LocateOnRiver(m_wideRiverSamples,
+                {wheel.contactPosition.x, wheel.contactPosition.z});
+            if (river ? river->IsInside() :
+                (surface.ellipse ? x * x + z * z < 1 : std::abs(x) < 1 && std::abs(z) < 1))
             {
                 sourceX += wheel.contactPosition.x;
                 sourceZ += wheel.contactPosition.z;
@@ -2927,6 +2930,7 @@ void TankSandboxApp::EnterTrackedVehicleMode()
 #ifdef TANK_ENABLE_FLUID
     auto& waterRenderer = m_sceneRenderer.EngineForDebugTools();
     m_wideSurface.reset();
+    m_wideRiverSamples.clear();
     m_wideLastContact = -1.0f;
     m_widePassedPicBounds = false;
     m_outletWaveSent = m_outletWaveReached = false;
@@ -2955,13 +2959,24 @@ void TankSandboxApp::EnterTrackedVehicleMode()
         return;
     }
 
-    if (area && area->shape == Tank::Map::WideWaterShape::RiverSpline)
+    const bool spline = area && area->shape == Tank::Map::WideWaterShape::RiverSpline;
+    if (spline)
     {
-        m_customMapStatus = "River spline rendering is not available yet. Select a rectangle or ellipse.";
-        return;
+        auto samples = Tank::Map::SampleRiverSpline(area->controlPoints);
+        if (!samples)
+        {
+            m_customMapStatus = "The selected river spline cannot be sampled.";
+            return;
+        }
+        m_wideRiverSamples = std::move(*samples);
     }
     const bool wide = area != nullptr;
     const bool hybrid = wide && m_wideWaterDemo == WideWaterDemo::Hybrid && !m_stageWaterProfileDry;
+    if (hybrid && spline)
+    {
+        m_customMapStatus = "Local PIC blending is not available for river splines yet.";
+        return;
+    }
     if (hybrid && (!patch || std::abs(area->surfaceY - patch->surfaceY) > 0.001f))
     {
         m_customMapStatus = "Hybrid water requires a local PIC volume at the same surface level.";
@@ -3005,6 +3020,28 @@ void TankSandboxApp::EnterTrackedVehicleMode()
         m_sceneRenderer.SetRenderingPath(RtPbrSurveyEngine::RenderingPath::Deferred);
         m_wideSurface = Engine::WideWaterSurface{area->centerXZ, area->halfSizeXZ, area->surfaceY,
             area->flowZ, area->shape == Tank::Map::WideWaterShape::Ellipse};
+        if (spline)
+        {
+            auto samples = std::make_shared<std::vector<std::array<float, 4>>>();
+            samples->reserve(m_wideRiverSamples.size());
+            auto minimum = m_wideRiverSamples.front().centerXZ;
+            auto maximum = minimum;
+            for (const auto& sample : m_wideRiverSamples)
+            {
+                samples->push_back({sample.centerXZ[0], sample.centerXZ[1], sample.halfWidth, sample.distanceAlong});
+                for (size_t axis = 0; axis < 2; ++axis)
+                {
+                    minimum[axis] = std::min(minimum[axis], sample.centerXZ[axis] - sample.halfWidth);
+                    maximum[axis] = std::max(maximum[axis], sample.centerXZ[axis] + sample.halfWidth);
+                }
+            }
+            for (size_t axis = 0; axis < 2; ++axis)
+            {
+                m_wideSurface->center[axis] = (minimum[axis] + maximum[axis]) * 0.5f;
+                m_wideSurface->halfSize[axis] = (maximum[axis] - minimum[axis]) * 0.5f;
+            }
+            m_wideSurface->riverSamples = std::move(samples);
+        }
         m_wideSurface->overlayPic = hybrid;
         if (hybrid && m_widePicInlet)
             m_trackedVehicleMode.SetWaterInlet({m_wideSurface->level - patch->origin[1], m_wideSurface->flowSpeed});
@@ -3012,8 +3049,10 @@ void TankSandboxApp::EnterTrackedVehicleMode()
     }
     if (m_logFile && area)
         std::fprintf(m_logFile, "[WIDE WATER] id=%s shape=%s center=(%.2f,%.2f) half=(%.2f,%.2f) level=%.3f flow-z=%.3f\n",
-            area->id.c_str(), area->shape == Tank::Map::WideWaterShape::Ellipse ? "ellipse" : "rectangle",
-            area->centerXZ[0], area->centerXZ[1], area->halfSizeXZ[0], area->halfSizeXZ[1], area->surfaceY, area->flowZ);
+            area->id.c_str(), spline ? "riverSpline" :
+                (area->shape == Tank::Map::WideWaterShape::Ellipse ? "ellipse" : "rectangle"),
+            m_wideSurface->center[0], m_wideSurface->center[1],
+            m_wideSurface->halfSize[0], m_wideSurface->halfSize[1], area->surfaceY, area->flowZ);
     if (m_stageWaterProfile)
     {
         auto& engine = m_sceneRenderer.EngineForDebugTools();
