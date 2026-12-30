@@ -47,6 +47,25 @@ int main()
         Check(curve && curve->size() > curved.size() && curve->front().centerXZ == curved.front().centerXZ &&
             curve->back().centerXZ == curved.back().centerXZ && curve->back().distanceAlong > 22.0f,
             "S curve subdivides and preserves endpoints");
+        Manifest riverMap, savedRiver;
+        WideWaterArea spline;
+        spline.id = "winding-river";
+        spline.shape = WideWaterShape::RiverSpline;
+        spline.controlPoints.assign(curved.begin(), curved.end());
+        spline.surfaceY = 1.5f;
+        spline.flowZ = -0.8f;
+        riverMap.wideWater = {spline};
+        riverMap.defaultWideWater = spline.id;
+        std::string riverJson, riverError;
+        Check(SerializeManifest(riverMap, riverJson, riverError) &&
+            DeserializeManifest(riverJson, savedRiver, riverError) &&
+            savedRiver.wideWater == riverMap.wideWater &&
+            savedRiver.defaultWideWater == spline.id, "Spline and signed flow survive a manifest round trip");
+        auto invalidRiver = Json::parse(riverJson);
+        invalidRiver["wideWater"][0]["controlPoints"][0]["halfWidth"] = -1;
+        Check(!DeserializeManifest(invalidRiver.dump(), savedRiver, riverError) &&
+            savedRiver.wideWater == riverMap.wideWater, "Invalid river width is rejected atomically");
+
         const std::array duplicate{straight.front(), straight.front()};
         const std::array zeroWidth{straight.front(), RiverControlPoint{{0, 20}, 0}};
         const std::array nonfinite{straight.front(),

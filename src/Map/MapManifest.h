@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Map/RiverSpline.h"
+
 #include <array>
 #include <string>
 #include <optional>
@@ -113,7 +115,7 @@ namespace Tank::Map
         float surfaceY = 1.0f;
     };
 
-    enum class WideWaterShape { Rectangle, Ellipse };
+    enum class WideWaterShape { Rectangle, Ellipse, RiverSpline };
 
     struct WideWaterArea
     {
@@ -123,6 +125,7 @@ namespace Tank::Map
         std::array<float, 2> halfSizeXZ{1.0f, 1.0f};
         float surfaceY = 0.0f;
         float flowZ = 0.0f;
+        std::vector<RiverControlPoint> controlPoints;
         bool operator==(const WideWaterArea&) const = default;
     };
 

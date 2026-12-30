@@ -2955,6 +2955,11 @@ void TankSandboxApp::EnterTrackedVehicleMode()
         return;
     }
 
+    if (area && area->shape == Tank::Map::WideWaterShape::RiverSpline)
+    {
+        m_customMapStatus = "River spline rendering is not available yet. Select a rectangle or ellipse.";
+        return;
+    }
     const bool wide = area != nullptr;
     const bool hybrid = wide && m_wideWaterDemo == WideWaterDemo::Hybrid && !m_stageWaterProfileDry;
     if (hybrid && (!patch || std::abs(area->surfaceY - patch->surfaceY) > 0.001f))

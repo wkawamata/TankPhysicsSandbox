@@ -31,3 +31,9 @@ This entry records the design. Editor, renderer and runtime changes have not bee
 MapCore now samples the centripetal Catmull–Rom centerline. Control point width is interpolated along each span and samples record cumulative distance. The lookup returns the closest segment's tangent, distance along and across the river, and interpolated width. The sampler permits up to 32 controls and 256 samples and reports failure if it cannot meet the requested chord tolerance within those limits.
 
 VS2022 x64 Release built MapManifestTests. TankMap.Manifest passed with cases for two-point rivers, S bends, changing widths, reversed tangent, and invalid controls. Strip overlap validation, manifest storage, editor controls, and Deferred drawing remain pending.
+
+## Manifest storage
+
+The `riverSpline` shape saves ordered control points as `centerXZ` and `halfWidth`, together with the water level and signed `flowZ` field. For splines, the sign refers to the order of the points. The legacy rectangle and ellipse schema keeps its existing fields. Invalid widths and unsampleable centerlines are rejected on load and save.
+
+VS2022 x64 Release with Fluid enabled built successfully. TankMap.Manifest and TankApp.MapUndoHistory passed, including the spline round-trip, rejection of invalid width, and legacy map editing. The Map Editor currently lists saved splines and their point count. Control point editing and Deferred rendering remain pending. An attempt to play a map with a selected spline reports that the renderer does not yet support it.

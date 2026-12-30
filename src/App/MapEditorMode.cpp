@@ -1366,7 +1366,7 @@ void MapEditorMode::DrawWideWaterOutline(const Engine::CameraState& camera) cons
 {
     if (!m_map.IsOpen() || !m_wideWaterPanelOpen || m_wideWaterSelectedId.empty()) return;
     const auto& area = m_wideWaterDraft;
-    if (!CanPreviewWideWater(area)) return;
+    if (area.shape == Tank::Map::WideWaterShape::RiverSpline || !CanPreviewWideWater(area)) return;
 
     using namespace DirectX;
     const auto* viewport = ImGui::GetMainViewport();
@@ -1611,6 +1611,11 @@ void MapEditorMode::DrawWideWaterSettings()
         [this](const auto& area) { return area.id == m_wideWaterSelectedId; });
     if (selected == map.wideWater.end()) return;
 
+    if (selected->shape == WideWaterShape::RiverSpline)
+    {
+        ImGui::Text("River spline (%zu control points)", selected->controlPoints.size());
+        return;
+    }
     ImGui::PushID("WideWaterSettings");
     auto& draft = m_wideWaterDraft;
     ImGui::InputText("ID", &draft.id);

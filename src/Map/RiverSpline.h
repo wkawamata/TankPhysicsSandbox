@@ -11,6 +11,7 @@ namespace Tank::Map
     {
         std::array<float, 2> centerXZ{};
         float halfWidth = 1.0f;
+        bool operator==(const RiverControlPoint&) const = default;
     };
 
     struct RiverSample
