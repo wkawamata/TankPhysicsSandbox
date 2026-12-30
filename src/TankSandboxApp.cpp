@@ -221,6 +221,8 @@ void TankSandboxApp::ParseCommandLineArgs(WCHAR* argv[], int argc)
             m_stageFoam = false;
         else if (arg == L"--no-stage-splash")
             m_stageSplash = false;
+        else if (arg == L"--water-pressure-debug")
+            m_waterPressureDisplay.enabled = true;
         else if (arg == L"--water-validate")
             m_waterValidate = true;
         else if (arg == L"--water-run" && i + 1 < argc)
@@ -1433,7 +1435,11 @@ void TankSandboxApp::OnIdle()
     timing.Phase(CpuPhase::Capture) = ElapsedMs(captureStart);
 #ifdef TANK_ENABLE_FLUID
     if (m_trackedVehicleMode.HasStageWater())
+    {
         m_sceneRenderer.EngineForDebugTools().SetWaterEffects(m_stageFoam, m_stageSplash);
+        m_trackedVehicleMode.SetWaterPressureDebug(m_sceneRenderer, m_waterPressureDisplay.enabled,
+            m_waterPressureDisplay.layer);
+    }
 #endif
     const auto rendererStart = PerformanceClock::now();
 
@@ -2457,6 +2463,20 @@ void TankSandboxApp::DrawToolUi()
                 {
                     ImGui::Checkbox("Foam", &m_stageFoam);
                     ImGui::Checkbox("Splash", &m_stageSplash);
+                    const auto before = m_waterPressureDisplay;
+                    const bool toggled = ImGui::Checkbox("PIC Pressure", &m_waterPressureDisplay.enabled);
+                    if (m_waterPressureDisplay.enabled)
+                    {
+                        const int maxLayer = m_trackedVehicleMode.Water().PressureLayerCount() - 1;
+                        int layer = std::clamp(m_waterPressureDisplay.layer, -1, maxLayer);
+                        if (ImGui::SliderInt("Pressure Y layer", &layer, -1, maxLayer,
+                            layer < 0 ? "All" : "%d"))
+                            m_waterPressureDisplay.layer = layer;
+                        ImGui::TextUnformatted("Blue: negative  |  Gray: zero  |  Orange: positive");
+                    }
+                    m_trackedVehicleMode.SettingsUndo().ObserveExternal(before, m_waterPressureDisplay,
+                        toggled ? 0 : ImGui::GetActiveID(),
+                        [this](const auto& state) { m_waterPressureDisplay = state; }, "PIC pressure display");
                 }
                 ImGui::End();
             }

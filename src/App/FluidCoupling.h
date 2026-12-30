@@ -66,6 +66,15 @@ namespace Tank::App
                 {}, {}, {}, {float(m_origin[0]) + extent[0] * 0.5f, float(m_origin[1]),
                              float(m_origin[2]) + extent[2] * 0.5f});
         }
+        const RtFluid::PicSimulationSettings& Settings() const noexcept { return m_simulation.Settings(); }
+        void RecordPressureMarkers(ID3D12GraphicsCommandList& commands, ID3D12Resource& markers,
+            ID3D12Resource& args, UINT capacity, const RtFluid::PicDebugRegion& region) const noexcept
+        {
+            RtFluid::PicFieldStyle style;
+            style.size = 0.55f * Settings().cellSpacing;
+            m_simulation.RecordRenderOutput(commands, markers, args, capacity, RtFluid::PicDisplay::Pressure,
+                region, {}, style);
+        }
         void SetPaused(bool paused) noexcept { m_paused = paused; }
         [[nodiscard]] std::uint64_t TickCount() const noexcept { return m_tick; }
         [[nodiscard]] ID3D12Resource* ParticleBuffer() const noexcept { return m_simulation.ParticleBuffer(); }

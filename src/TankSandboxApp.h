@@ -192,6 +192,13 @@ private:
     std::array<float, 2> m_wideWaveStart{};
     void UpdateWideWater();
     bool m_stageFoam = true;
+    struct WaterPressureDisplay
+    {
+        bool enabled = false;
+        int layer = -1;
+        bool operator==(const WaterPressureDisplay&) const = default;
+    };
+    WaterPressureDisplay m_waterPressureDisplay;
     bool m_stageSplash = true;
     int m_stageWaterProfileStep = 0;
     UINT64 m_stageWaterRendererFrame = 0;

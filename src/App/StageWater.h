@@ -19,6 +19,8 @@ namespace Tank::App
         void UpdateActivity(RtPbrSurvey::SceneRenderer& renderer, const Physics::Vec3& position);
         void Stop(RtPbrSurvey::SceneRenderer& renderer);
         bool Step(Physics::PhysicsWorld& world, std::uint32_t body, float seconds);
+        void SetPressureDebug(RtPbrSurvey::SceneRenderer& renderer, bool enabled, int layer);
+        int PressureLayerCount() const noexcept;
         bool Active() const noexcept { return m_fluid != nullptr; }
         bool Report(FILE* log);
         void SetInlet(RtFluid::PicInletTarget target) { if (m_fluid) m_fluid->SetInlet(target); }
@@ -54,6 +56,7 @@ namespace Tank::App
         bool m_adaptive = false;
         bool m_suspended = false;
         bool m_changed = false;
+        RtFluid::PicDebugRegion m_pressureRegion;
         bool m_failed = false;
     };
 }

@@ -11,6 +11,10 @@ namespace Tank::App
 {
     namespace
     {
+        constexpr UINT PressureDebugField = 2;
+    }
+    namespace
+    {
         std::vector<float> RasterizeBed(const Map::WaterArea& area, std::span<const Map::HitTriangleMesh> meshes)
         {
             const unsigned stride = area.cells[0] + 1;
@@ -166,7 +170,12 @@ namespace Tank::App
         engine.SetFluidGpuProducers([this](ID3D12GraphicsCommandList&)
         {
             return !m_suspended && std::exchange(m_changed, false);
-        }, {});
+        }, [this](UINT field, ID3D12GraphicsCommandList& commands,
+            ID3D12Resource& markers, ID3D12Resource& args, UINT capacity)
+        {
+            if (field == PressureDebugField)
+                m_fluid->RecordPressureMarkers(commands, markers, args, capacity, m_pressureRegion);
+        });
         Engine::WaterMeshSettings water;
         water.extent = m_extent;
         for (unsigned axis = 0; axis < 3; ++axis)
@@ -177,6 +186,30 @@ namespace Tank::App
         return true;
     }
 
+    int StageWater::PressureLayerCount() const noexcept
+    {
+        return m_fluid ? static_cast<int>(m_fluid->Settings().cells[1]) : 0;
+    }
+
+    void StageWater::SetPressureDebug(RtPbrSurvey::SceneRenderer& renderer, bool enabled, int layer)
+    {
+        std::array<RtPbrSurveyEngine::FluidDebugGlyph, RtPbrSurveyEngine::FluidDebugGlyphCount> glyphs{};
+        if (enabled && m_fluid && !m_suspended)
+        {
+            const int slice = std::clamp(layer, -1, PressureLayerCount() - 1);
+            m_pressureRegion = {};
+            if (slice >= 0)
+                m_pressureRegion.first[1] = m_pressureRegion.last[1] = static_cast<unsigned>(slice);
+            auto& pressure = glyphs[PressureDebugField];
+            pressure.enabled = true;
+            pressure.capacity = m_fluid->Settings().CellCount();
+            pressure.worldOffset = {float(m_origin[0]) + 0.5f * m_extent[0], float(m_origin[1]),
+                                    float(m_origin[2]) + 0.5f * m_extent[2]};
+            pressure.dataVersion = m_fluid->TickCount() * 128 + static_cast<unsigned>(slice + 1);
+        }
+        renderer.EngineForDebugTools().SetFluidDebugGlyphs(glyphs, true);
+    }
+
     void StageWater::Stop(RtPbrSurvey::SceneRenderer& renderer)
     {
         if (!m_fluid)
@@ -184,6 +217,7 @@ namespace Tank::App
         auto& engine = renderer.EngineForDebugTools();
         engine.SetWaterSurfaceEnabled(false);
         engine.SetWaterEffects(true, false);
+        engine.SetFluidDebugGlyphs({}, true);
         engine.SetFluidGpuProducers({}, {});
         engine.SetParticleGpuProducer({});
         renderer.SetParticleSystem({});

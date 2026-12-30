@@ -53,6 +53,8 @@ public:
     }
     const Tank::App::StageWater& Water() const { return m_stageWater; }
     void SetWaterInlet(RtFluid::PicInletTarget target) { m_stageWater.SetInlet(target); }
+    void SetWaterPressureDebug(RtPbrSurvey::SceneRenderer& renderer, bool enabled, int layer)
+    { m_stageWater.SetPressureDebug(renderer, enabled, layer); }
     bool HasStageWater() const { return m_stageWater.Active(); }
     bool ReportStageWater(FILE* log) { return m_stageWater.Report(log); }
     void StopStageWater(RtPbrSurvey::SceneRenderer& renderer) { m_stageWater.Stop(renderer); }
