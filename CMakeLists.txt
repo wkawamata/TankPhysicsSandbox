@@ -80,6 +80,8 @@ add_library(TankMapCore STATIC
     src/Map/MapSelection.h
     src/Map/MapHierarchy.h
     src/Map/MapManifest.cpp
+    src/Map/RiverSpline.cpp
+    src/Map/RiverSpline.h
     src/Map/MapManifest.h
 )
 target_include_directories(TankMapCore PUBLIC src)

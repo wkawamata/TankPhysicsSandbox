@@ -25,3 +25,9 @@ Retain the current rectangle and ellipse path. Use the shared centerline query f
 - Compare GPU time with the existing rectangle under the same resolution and camera. Verify both shapes in a clean Fluid-enabled build.
 
 This entry records the design. Editor, renderer and runtime changes have not been implemented or verified for this task.
+
+## Implementation progress
+
+MapCore now samples the centripetal Catmull–Rom centerline. Control point width is interpolated along each span and samples record cumulative distance. The lookup returns the closest segment's tangent, distance along and across the river, and interpolated width. The sampler permits up to 32 controls and 256 samples and reports failure if it cannot meet the requested chord tolerance within those limits.
+
+VS2022 x64 Release built MapManifestTests. TankMap.Manifest passed with cases for two-point rivers, S bends, changing widths, reversed tangent, and invalid controls. Strip overlap validation, manifest storage, editor controls, and Deferred drawing remain pending.

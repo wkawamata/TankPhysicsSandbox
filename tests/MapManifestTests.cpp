@@ -1,4 +1,5 @@
 #include "Map/MapManifest.h"
+#include "Map/RiverSpline.h"
 #include "Map/MapHierarchy.h"
 #include "Map/GltfHitMesh.h"
 #include "Ui/SceneTreeUI.h"
@@ -27,6 +28,32 @@ int main()
     using Json = nlohmann::json;
     try
     {
+        const std::array straight{RiverControlPoint{{0, 0}, 2}, RiverControlPoint{{0, 20}, 4}};
+        const auto line = SampleRiverSpline(straight);
+        Check(line && line->size() == 2 && line->back().distanceAlong == 20.0f, "Two points define a straight river");
+        const auto inside = LocateOnRiver(*line, {2.0f, 10.0f});
+        const auto outside = LocateOnRiver(*line, {4.0f, 10.0f});
+        Check(inside && inside->IsInside() && inside->halfWidth == 3.0f &&
+            inside->distanceAlong == 10.0f && inside->signedAcross == -2.0f &&
+            inside->tangentXZ == std::array{0.0f, 1.0f} && outside && !outside->IsInside(),
+            "River lookup returns variable width, arc distance and flow tangent");
+        const std::array reversed{straight.back(), straight.front()};
+        const auto reverseLine = SampleRiverSpline(reversed);
+        Check(reverseLine && LocateOnRiver(*reverseLine, {0, 10})->tangentXZ[1] == -1.0f,
+            "Reversing point order reverses the tangent");
+        const std::array curved{RiverControlPoint{{0, 0}, 2}, RiverControlPoint{{6, 7}, 3},
+            RiverControlPoint{{-4, 14}, 2}, RiverControlPoint{{0, 22}, 4}};
+        const auto curve = SampleRiverSpline(curved);
+        Check(curve && curve->size() > curved.size() && curve->front().centerXZ == curved.front().centerXZ &&
+            curve->back().centerXZ == curved.back().centerXZ && curve->back().distanceAlong > 22.0f,
+            "S curve subdivides and preserves endpoints");
+        const std::array duplicate{straight.front(), straight.front()};
+        const std::array zeroWidth{straight.front(), RiverControlPoint{{0, 20}, 0}};
+        const std::array nonfinite{straight.front(),
+            RiverControlPoint{{0, std::numeric_limits<float>::infinity()}, 1}};
+        Check(!SampleRiverSpline({}) && !SampleRiverSpline(duplicate) && !SampleRiverSpline(zeroWidth) &&
+            !SampleRiverSpline(nonfinite), "Invalid river control points are rejected");
+
         TerrainPatch patch;
         Check(SculptTerrain(patch, {0.0f, 0.0f}, 2.0f, 1.0f), "Raise local terrain");
         constexpr auto midpoint = TerrainPatch::SampleCount * 16 + 16;
