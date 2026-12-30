@@ -180,6 +180,7 @@ private:
     std::string m_requestedWideWater;
     bool m_wideWavesEnabled = true;
     bool m_widePicInlet = false;
+    float m_widePicBaseFlowZ = 0.0f;
     bool m_adaptivePic = false;
     bool m_widePicOutlet = false;
     bool m_outletWaveSent = false;

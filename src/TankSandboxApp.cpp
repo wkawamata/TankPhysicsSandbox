@@ -2884,7 +2884,7 @@ void TankSandboxApp::UpdateWideWater()
             }
         }
         const RtFluid::PicInletTarget inlet{surface.level - patch->origin[1] + heightDelta,
-            std::clamp(surface.flowSpeed + flowDelta, -1.0f, 1.0f)};
+            std::clamp(m_widePicBaseFlowZ + flowDelta, -1.0f, 1.0f)};
         m_trackedVehicleMode.SetWaterInlet(inlet);
         if (m_logFile && state.stepIndex % 5 == 0)
             std::fprintf(m_logFile, "[PIC INLET] step=%d height=%.4f flow-z=%.4f\n",
@@ -2972,15 +2972,35 @@ void TankSandboxApp::EnterTrackedVehicleMode()
     }
     const bool wide = area != nullptr;
     const bool hybrid = wide && m_wideWaterDemo == WideWaterDemo::Hybrid && !m_stageWaterProfileDry;
-    if (hybrid && spline && (m_widePicInlet || m_widePicOutlet))
+    if (hybrid && spline && m_widePicOutlet)
     {
-        m_customMapStatus = "Directional PIC inlet and outlet are not available for river splines yet.";
+        m_customMapStatus = "Directional PIC outlet is not available for river splines yet.";
         return;
     }
     if (hybrid && (!patch || std::abs(area->surfaceY - patch->surfaceY) > 0.001f))
     {
         m_customMapStatus = "Hybrid water requires a local PIC volume at the same surface level.";
         return;
+    }
+    m_widePicBaseFlowZ = wide ? area->flowZ : 0.0f;
+    if (hybrid && spline && m_widePicInlet)
+    {
+        const float inletX = patch->origin[0] + 0.5f * patch->spacing * patch->cells[0];
+        const auto inlet = Tank::Map::LocateOnRiver(m_wideRiverSamples, {inletX, patch->origin[2]});
+        if (!inlet || !inlet->IsInside())
+        {
+            m_customMapStatus = "The PIC inlet center must be inside the river spline.";
+            return;
+        }
+        m_widePicBaseFlowZ = area->flowZ * inlet->tangentXZ[1];
+        if (area->flowZ != 0.0f && m_widePicBaseFlowZ <= 0.0f)
+        {
+            m_customMapStatus = "The river must flow into the negative-Z face of the PIC volume.";
+            return;
+        }
+        if (m_logFile)
+            std::fprintf(m_logFile, "[SPLINE PIC INLET] x=%.3f z=%.3f tangent=(%.4f,%.4f) projected-flow-z=%.4f\n",
+                inletX, patch->origin[2], inlet->tangentXZ[0], inlet->tangentXZ[1], m_widePicBaseFlowZ);
     }
     m_trackedVehicleMode.SetWaterGraphics(m_graphicsDevice, m_stageWaterProfile,
         m_stageWaterProfileDry || (wide && !hybrid), hybrid && m_adaptivePic, hybrid && m_widePicOutlet);
@@ -3044,7 +3064,7 @@ void TankSandboxApp::EnterTrackedVehicleMode()
         }
         m_wideSurface->overlayPic = hybrid;
         if (hybrid && m_widePicInlet)
-            m_trackedVehicleMode.SetWaterInlet({m_wideSurface->level - patch->origin[1], m_wideSurface->flowSpeed});
+            m_trackedVehicleMode.SetWaterInlet({m_wideSurface->level - patch->origin[1], m_widePicBaseFlowZ});
         waterRenderer.SetWideWater(m_wideSurface);
     }
     if (m_logFile && area)
