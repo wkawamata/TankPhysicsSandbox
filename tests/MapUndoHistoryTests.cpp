@@ -175,7 +175,8 @@ void TestWideRiverEditing(const std::filesystem::path& source)
         original.wideWater.size() == 1, "Wide River exposes editable terrain and river settings");
 
     auto riverbed = original;
-    Check(SculptTerrain(*riverbed.terrain, {0.0f, 0.0f}, 6.0f, -0.5f), "Edit Wide River riverbed");
+    const TerrainStrokePoint stroke[] = {std::array{0.0f, -8.0f}, std::array{0.0f, 8.0f}};
+    Check(SculptTerrainStroke(*riverbed.terrain, stroke, 6.0f, -0.5f), "Sculpt Wide River riverbed");
     auto river = riverbed;
     river.wideWater.front().flowZ = 0.4f;
     river.wideWater.front().surfaceY = 0.9f;

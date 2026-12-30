@@ -44,6 +44,7 @@ public:
         m_viewEdit.HasPending() || m_enemyCatalogEdit.HasPending() || m_manifestEdit.HasPending() || m_gizmoEdit.HasPending()); }
     bool CanRedo() const { return m_map.IsOpen() && m_undoHistory.CanRedo(); }
     std::optional<Tank::Map::WideWaterArea> ConsumeWideWaterFocusRequest();
+    void DrawTerrainBrushOutline(const Engine::CameraState& camera) const;
     void DrawWideWaterOutline(const Engine::CameraState& camera) const;
     void DrawPlacementGizmo(const Engine::CameraState& camera, float aspectRatio);
     bool PlacementGizmoCapturesMouse() const;
@@ -117,6 +118,10 @@ private:
     void RecordManifestEdit(const Tank::Map::Manifest& before,
         const Tank::Map::Manifest& after, const char* name);
     void DrawTerrainSettings();
+    int m_terrainStrokeMode = 0;
+    bool m_terrainStrokeActive = false;
+    std::vector<Tank::Map::TerrainStrokePoint> m_terrainStroke;
+    Tank::Map::TerrainStrokePoint m_terrainBrushHover;
     bool m_pickTerrainBrushCenter = false;
     std::array<float, 2> m_terrainBrushCenter{};
     float m_terrainBrushRadius = 3.0f;

@@ -34,6 +34,18 @@ int main()
             patch.heights[midpoint + 2] == 0.0f, "Terrain brush falloff is bounded");
         Check(SculptTerrain(patch, {0.0f, 0.0f}, 1.0f, -0.25f) &&
             patch.heights[midpoint] == 0.75f, "Lower local terrain");
+        TerrainPatch strokePatch;
+        const TerrainStrokePoint stroke[] = {
+            std::array{-4.0f, 0.0f}, std::array{4.0f, 0.0f}, std::array{4.0f, 0.0f},
+            std::nullopt, std::array{12.0f, 0.0f}
+        };
+        Check(SculptTerrainStroke(strokePatch, stroke, 2.0f, 1.0f), "Apply terrain stroke");
+        Check(strokePatch.heights[midpoint] == 1.0f &&
+            strokePatch.heights[midpoint + 4] == 1.0f &&
+            strokePatch.heights[midpoint + 8] == 0.0f &&
+            strokePatch.heights[midpoint + 12] == 1.0f,
+            "Stroke interpolates hits, ignores duplicates, and does not bridge gaps");
+
         const auto mesh = BuildTerrainMesh(patch);
         Check(mesh.vertices[midpoint][1] == 0.75f && mesh.triangles.size() == 2048,
             "Terrain mesh includes the edited elevations");

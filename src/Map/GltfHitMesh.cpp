@@ -353,20 +353,52 @@ namespace Tank::Map
     bool SculptTerrain(TerrainPatch& terrain, const std::array<float, 2>& centerXZ,
         float radius, float heightDelta)
     {
-        if (!std::isfinite(radius) || radius <= 0.0f || !std::isfinite(heightDelta) ||
-            !std::isfinite(centerXZ[0]) || !std::isfinite(centerXZ[1])) return false;
+        const TerrainStrokePoint point = centerXZ;
+        return SculptTerrainStroke(terrain, {&point, 1}, radius, heightDelta);
+    }
+
+    bool SculptTerrainStroke(TerrainPatch& terrain, std::span<const TerrainStrokePoint> points,
+        float radius, float heightDelta)
+    {
+        if (points.empty() || !std::isfinite(radius) || radius <= 0.0f ||
+            !std::isfinite(heightDelta)) return false;
         constexpr unsigned count = TerrainPatch::SampleCount;
         bool changed = false;
         for (unsigned z = 0; z < count; ++z)
         {
             for (unsigned x = 0; x < count; ++x)
             {
-                const float dx = terrain.origin[0] + x * terrain.spacing - centerXZ[0];
-                const float dz = terrain.origin[2] + z * terrain.spacing - centerXZ[1];
-                const float distance = std::hypot(dx, dz);
-                if (distance >= radius) continue;
+                const float worldX = terrain.origin[0] + x * terrain.spacing;
+                const float worldZ = terrain.origin[2] + z * terrain.spacing;
+                float closest = radius;
+                const std::array<float, 2>* previous = nullptr;
+                for (const auto& point : points)
+                {
+                    if (!point || !std::isfinite((*point)[0]) || !std::isfinite((*point)[1]))
+                    {
+                        previous = nullptr;
+                        continue;
+                    }
+                    float dx = worldX - (*point)[0];
+                    float dz = worldZ - (*point)[1];
+                    if (previous)
+                    {
+                        const float sx = (*previous)[0] - (*point)[0];
+                        const float sz = (*previous)[1] - (*point)[1];
+                        const float lengthSquared = sx * sx + sz * sz;
+                        if (lengthSquared > 0.0f)
+                        {
+                            const float t = std::clamp((dx * sx + dz * sz) / lengthSquared, 0.0f, 1.0f);
+                            dx -= t * sx;
+                            dz -= t * sz;
+                        }
+                    }
+                    closest = (std::min)(closest, std::hypot(dx, dz));
+                    previous = &*point;
+                }
+                if (closest >= radius) continue;
                 auto& height = terrain.heights[z * count + x];
-                const float next = std::clamp(height + heightDelta * (1.0f - distance / radius),
+                const float next = std::clamp(height + heightDelta * (1.0f - closest / radius),
                     -100000.0f, 100000.0f);
                 changed |= next != height;
                 height = next;

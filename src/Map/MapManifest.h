@@ -3,6 +3,7 @@
 #include <array>
 #include <string>
 #include <optional>
+#include <span>
 #include <map>
 #include <vector>
 
@@ -136,6 +137,10 @@ namespace Tank::Map
 
     // Offset heights inside the brush radius, with linear falloff.
     bool SculptTerrain(TerrainPatch& terrain, const std::array<float, 2>& centerXZ,
+        float radius, float heightDelta);
+
+    using TerrainStrokePoint = std::optional<std::array<float, 2>>;
+    bool SculptTerrainStroke(TerrainPatch& terrain, std::span<const TerrainStrokePoint> points,
         float radius, float heightDelta);
 
     struct Manifest

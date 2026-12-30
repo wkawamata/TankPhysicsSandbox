@@ -172,6 +172,9 @@ void MapEditorMode::FlushPendingGizmoEdit()
 
 void MapEditorMode::ClearUndoHistory()
 {
+    m_terrainStrokeMode = 0;
+    m_terrainStrokeActive = false;
+    m_terrainStroke.clear();
     m_pickTerrainBrushCenter = false;
     m_wideWaterSelectedId.clear();
     m_viewEdit.Clear();
@@ -810,6 +813,44 @@ void MapEditorMode::UpdateViewportPicking(
     {m_viewportPickPending = !blocked; m_viewportPickExtend = io.KeyShift; m_selectionDragStart={io.MousePos.x,io.MousePos.y};}
     if (blocked) m_viewportPickPending = false;
     const bool dragging = io.MouseDragMaxDistanceSqr[ImGuiMouseButton_Left] > io.MouseDragThreshold*io.MouseDragThreshold;
+    m_terrainBrushHover.reset();
+    if (m_terrainStrokeMode != 0 && (!m_map.IsOpen() || !m_map.Document().terrain ||
+        ImGui::IsKeyPressed(ImGuiKey_Escape, false)))
+    {
+        m_terrainStrokeMode = 0;
+        m_terrainStrokeActive = false;
+        m_terrainStroke.clear();
+        m_viewportPickPending = false;
+    }
+    if (m_terrainStrokeMode != 0)
+    {
+        m_viewportPickPending = false;
+        if (!blocked && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+        {
+            m_terrainStrokeActive = true;
+            m_terrainStroke.clear();
+        }
+        if (!blocked)
+        {
+            const auto* viewport = ImGui::GetMainViewport();
+            m_terrainBrushHover = pickTerrain(*m_map.Document().terrain,
+                io.MousePos.x - viewport->Pos.x, io.MousePos.y - viewport->Pos.y);
+        }
+        if (!m_terrainStrokeActive) return;
+        if (m_terrainStroke.empty() || m_terrainStroke.back() != m_terrainBrushHover)
+            m_terrainStroke.push_back(m_terrainBrushHover);
+        if (!ImGui::IsMouseReleased(ImGuiMouseButton_Left)) return;
+
+        m_terrainStrokeActive = false;
+        const auto before = m_map.Document();
+        auto after = before;
+        const bool raise = m_terrainStrokeMode == 1;
+        if (Tank::Map::SculptTerrainStroke(*after.terrain, m_terrainStroke, m_terrainBrushRadius,
+            raise ? m_terrainBrushHeight : -m_terrainBrushHeight))
+            CommitManifestEdit(before, after, raise ? "Raise terrain stroke" : "Lower terrain stroke");
+        m_terrainStroke.clear();
+        return;
+    }
     if (m_pickTerrainBrushCenter && (!m_map.IsOpen() || !m_map.Document().terrain ||
         ImGui::IsKeyPressed(ImGuiKey_Escape, false)))
     {
@@ -1400,6 +1441,52 @@ void MapEditorMode::DrawWideWaterOutline(const Engine::CameraState& camera) cons
         drawSegment(corners[edge], corners[(edge + 1) % 4], outlineColor);
 }
 
+void MapEditorMode::DrawTerrainBrushOutline(const Engine::CameraState& camera) const
+{
+    if (!m_terrainBrushHover || !m_map.IsOpen() || !m_map.Document().terrain ||
+        !std::isfinite(m_terrainBrushRadius) || m_terrainBrushRadius <= 0.0f) return;
+    using namespace DirectX;
+    const auto* viewport = ImGui::GetMainViewport();
+    if (viewport->Size.x <= 0.0f || viewport->Size.y <= 0.0f) return;
+    const auto viewProjection = Engine::CreateCameraViewMatrix(camera) *
+        Engine::CreateCameraProjectionMatrix(camera, viewport->Size.x / viewport->Size.y);
+    const auto& terrain = *m_map.Document().terrain;
+    constexpr unsigned count = Tank::Map::TerrainPatch::SampleCount;
+    const auto project = [&](float angle) -> std::optional<ImVec2>
+    {
+        const float x = (*m_terrainBrushHover)[0] + m_terrainBrushRadius * std::cos(angle);
+        const float z = (*m_terrainBrushHover)[1] + m_terrainBrushRadius * std::sin(angle);
+        const float gx = (x - terrain.origin[0]) / terrain.spacing;
+        const float gz = (z - terrain.origin[2]) / terrain.spacing;
+        if (gx < 0.0f || gz < 0.0f || gx > count - 1 || gz > count - 1)
+            return std::nullopt;
+        const unsigned ix = (std::min)(static_cast<unsigned>(gx), count - 2);
+        const unsigned iz = (std::min)(static_cast<unsigned>(gz), count - 2);
+        const float u = gx - ix, v = gz - iz;
+        const unsigned i = iz * count + ix;
+        const float high = terrain.heights[i + 1], low = terrain.heights[i + count];
+        const float h = u + v <= 1.0f
+            ? terrain.heights[i] * (1.0f - u - v) + high * u + low * v
+            : terrain.heights[i + count + 1] * (u + v - 1.0f) + high * (1.0f - v) + low * (1.0f - u);
+        const auto p = XMVector4Transform(XMVectorSet(x, terrain.origin[1] + h, z, 1.0f), viewProjection);
+        const float w = XMVectorGetW(p);
+        const float depth = XMVectorGetZ(p);
+        if (w <= 0.0f || depth < 0.0f || depth > w) return std::nullopt;
+        return ImVec2(viewport->Pos.x + (0.5f + 0.5f * XMVectorGetX(p) / w) * viewport->Size.x,
+            viewport->Pos.y + (0.5f - 0.5f * XMVectorGetY(p) / w) * viewport->Size.y);
+    };
+    auto* draw = ImGui::GetBackgroundDrawList();
+    const ImU32 color = m_terrainStrokeMode == 1 ? IM_COL32(255, 211, 92, 255) : IM_COL32(90, 205, 255, 255);
+    constexpr int segments = 48;
+    auto previous = project(0.0f);
+    for (int segment = 1; segment <= segments; ++segment)
+    {
+        const auto next = project(XM_2PI * segment / segments);
+        if (previous && next) draw->AddLine(*previous, *next, color, 2.0f);
+        previous = next;
+    }
+}
+
 void MapEditorMode::DrawTerrainSettings()
 {
     if (!ImGui::CollapsingHeader("Terrain")) return;
@@ -1436,8 +1523,21 @@ void MapEditorMode::DrawTerrainSettings()
         else m_status = error;
     }
 
+    if (ImGui::Combo("Viewport brush", &m_terrainStrokeMode, "Off\0Raise\0Lower\0"))
+    {
+        m_pickTerrainBrushCenter = false;
+        m_terrainStrokeActive = false;
+        m_terrainStroke.clear();
+    }
+    if (m_terrainStrokeMode != 0)
+        ImGui::TextWrapped("Drag over terrain. Release to apply, or press Escape to cancel.");
     if (ImGui::Button(m_pickTerrainBrushCenter ? "Cancel Picking" : "Pick Brush Center"))
+    {
         m_pickTerrainBrushCenter = !m_pickTerrainBrushCenter;
+        m_terrainStrokeMode = 0;
+        m_terrainStrokeActive = false;
+        m_terrainStroke.clear();
+    }
     if (m_pickTerrainBrushCenter) ImGui::TextWrapped("Click the terrain in the viewport, or press Escape.");
     ImGui::InputFloat2("Brush center XZ (m)", m_terrainBrushCenter.data());
     ImGui::DragFloat("Brush radius (m)", &m_terrainBrushRadius, 0.1f, 0.05f, 3200.0f, "%.2f",

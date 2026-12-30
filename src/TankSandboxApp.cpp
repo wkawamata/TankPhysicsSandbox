@@ -2354,6 +2354,7 @@ void TankSandboxApp::DrawToolUi()
                 const auto* viewport=ImGui::GetMainViewport();
                 return m_mapEditorScenePresenter.PickRectangle(x0,y0,x1,y1,viewport->Size.x,viewport->Size.y);
             });
+            m_mapEditorMode.DrawTerrainBrushOutline(m_mapEditorScenePresenter.GetScene().camera);
         }
         if (leaveMapEditor)
         {
