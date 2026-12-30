@@ -7,3 +7,5 @@ Fluid-enabled VS2022 x64 Release built successfully. MapManifest and MapUndoHist
 Mean PIC rendering time was 1.513 ms before and 1.493 ms after. Mean wide-water rendering time was 0.137 ms before and 0.130 ms after. These are single-run observations over 151 samples per run.
 
 Curved River follow-up: the spline hybrid PIC opacity is 75 percent of the previous value. The same frame-150 crossing capture confirmed that more of the broad water shows through while local ripples remain visible. Fluid-enabled VS2022 x64 Release built successfully and the app exited after capture.
+
+Second adjustment: spline PIC opacity was reduced from 75 to 50 percent of the original. The Fluid-enabled Release build and matching frame-150 capture succeeded. Local ripples remain visible and the test app exited after capture.
