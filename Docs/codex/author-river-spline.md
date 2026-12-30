@@ -1,0 +1,27 @@
+# Author a curved river
+
+The editor and Deferred renderer currently support rectangle and ellipse footprints with flow along world Z. A curved river needs one centerline shared by the editor preview, the visible water, and later local PIC boundary sampling.
+
+## Map data and editing
+
+Add a third wide-water shape, `riverSpline`, with a horizontal surface level, a signed flow speed, and ordered control points. Each point stores world XZ and half width in meters. Positive flow follows the point order. Reject nonfinite values, zero width and duplicate consecutive points. Preserve the shape and schema of existing rectangle and ellipse regions on save.
+
+In **Wide Water**, offer a conversion from the selected rectangle. Initialize a two-point centerline on its existing long axis aligned to world Z and inherit the rectangle's X half width, level and signed flow. Edit XZ and width for each point. Add, remove or reorder points in the draft. Draw the centerline, both banks, and tangent arrows. Group the completed edit in one Apply, which records one Undo command. Keep terrain editing separate so moving the water does not silently cut a new bed.
+
+## Shared geometry and GPU rendering
+
+Sample a centripetal Catmull–Rom curve on the CPU when the draft changes. Use linear interpolation for a two-point river and interpolate positive width along the curve. Adapt tessellation to chord error and cap the sample count. Compute cumulative distance along the river and identify the nearest segment for each sample position. At a sharp bend, reject an overlapping strip with an inline editor error rather than silently changing the river.
+
+Give the Deferred wide-water pass an immutable GPU buffer of segment endpoints, half widths and cumulative distances. Bind it independently of the current 56-DWORD root constants, retaining the existing constant layout for old shapes. Upload when the applied geometry changes. Keep an old buffer alive until its submitting fence completes. Clip against the river's world bounds before searching for the nearest segment and preserve the opaque depth test. Use distance along the centerline and signed distance across it as ripple coordinates so flow follows bends. Benchmark the shader with a long curve before adding spatial acceleration.
+
+Retain the current rectangle and ellipse path. Use the shared centerline query for gameplay wake placement when the shape is a spline. Keep the initial sample to Deferred broad water. A later PIC patch can sample the nearest segment tangent, surface height and signed flow at its inlet and outlet.
+
+## Acceptance checks
+
+- Open and save legacy Wide River and RiverCrossing with their current shape and flow preserved.
+- Convert a copy of Wide River, create an S bend, and vary the width. Confirm that editor outlines match the in-game shore at the surface level.
+- Test empty, duplicate and invalid points, and check two-point, S bend, reversed flow and narrow-to-wide transitions.
+- Undo and redo the edit, save, reopen, and compare the same curve in gameplay.
+- Compare GPU time with the existing rectangle under the same resolution and camera. Verify both shapes in a clean Fluid-enabled build.
+
+This entry records the design. Editor, renderer and runtime changes have not been implemented or verified for this task.
