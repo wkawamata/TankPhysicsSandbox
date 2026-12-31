@@ -434,7 +434,10 @@ namespace Tank::App
             motion.rotation = {rotation.GetX(), rotation.GetY(), rotation.GetZ(), rotation.GetW()};
         }
         BeginTickTiming();
-        if (!m_simulation.RecordMovingStep(*m_commands.Get(), motion, false, m_pressure.Output(), {}, m_inlet))
+        RtFluid::PicPressureTimestamps pressureDiagnostics;
+        pressureDiagnostics.tracePeakConnectivity = m_timer.Get() != nullptr;
+        if (!m_simulation.RecordMovingStep(*m_commands.Get(), motion, false, m_pressure.Output(),
+            pressureDiagnostics, m_inlet))
         {
             hr = m_commands->Close();
             m_faulted = FAILED(hr);

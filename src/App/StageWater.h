@@ -32,6 +32,7 @@ namespace Tank::App
             std::optional<std::array<unsigned, 3>> peakCell;
             unsigned peakSubstep;
             unsigned peakNeighborKinds;
+            unsigned peakConnectivity;
             float peakSignedPressure;
             float peakDiagonal;
             float peakDivergenceBefore, peakDivergenceAfter;

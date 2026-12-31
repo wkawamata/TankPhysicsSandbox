@@ -404,6 +404,7 @@ namespace Tank::App
                                            index / (cells[0] * cells[1])};
             reaction.peakSubstep = static_cast<unsigned>(raw.peakSubstep);
             reaction.peakNeighborKinds = static_cast<unsigned>(raw.peakNeighborKinds);
+            reaction.peakConnectivity = static_cast<unsigned>(raw.peakConnectivity);
             reaction.peakSignedPressure = raw.peakSignedPressure;
             reaction.peakDiagonal = raw.peakDiagonal;
             reaction.peakDivergenceBefore = raw.peakDivergenceBefore;
