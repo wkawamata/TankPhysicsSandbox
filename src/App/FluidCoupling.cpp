@@ -408,6 +408,7 @@ namespace Tank::App
             return E_UNEXPECTED;
         if (m_paused && !singleStep)
             return S_FALSE;
+        m_lastMotion.reset();
         auto& physics = world.GetPhysicsSystem();
         const auto snapshot = RtFluid::Jolt::ReadBodySnapshot(physics, body, m_origin);
         if (!snapshot || snapshot->motion != RtFluid::Jolt::BodyMotion::Dynamic)
@@ -460,6 +461,7 @@ namespace Tank::App
         }
 
         const float dt = m_simulation.Settings().timeStep;
+        m_lastMotion = motion;
         m_lastRawPressure = sample.impulse;
         m_lastPressureScale = 1;
         if (limits.linearAcceleration > 0 && limits.angularAcceleration > 0)

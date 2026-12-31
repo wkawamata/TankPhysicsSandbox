@@ -206,6 +206,7 @@ private:
         bool operator==(const WaterBedDisplay&) const = default;
     };
     WaterBedDisplay m_waterBedDisplay;
+    bool m_waterBoundaryVelocity = false;
     bool m_stageSplash = true;
     int m_stageWaterProfileStep = 0;
     UINT64 m_stageWaterRendererFrame = 0;

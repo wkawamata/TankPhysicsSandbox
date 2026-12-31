@@ -283,11 +283,103 @@ namespace Tank::App
         }
     }
 
+    void StageWater::SetBoundaryVelocityDebug(RtPbrSurvey::SceneRenderer& renderer, bool enabled)
+    {
+        using namespace DirectX;
+        size_t used = 0;
+        const auto line = [&](FXMVECTOR from, FXMVECTOR to)
+        {
+            RtPbrSurvey::DebugLineDesc desc;
+            XMStoreFloat3(&desc.start, from);
+            XMStoreFloat3(&desc.end, to);
+            desc.color = {1.0f, 0.75f, 0.15f, 1.0f};
+            desc.depthMode = RtPbrSurvey::DebugLineDepthMode::Overlay;
+            if (used < m_boundaryVelocityLines.size() && renderer.UpdateDebugLine(m_boundaryVelocityLines[used], desc))
+            {
+                ++used;
+                return;
+            }
+            const auto handle = renderer.AddDebugLine(desc);
+            if (handle == RtPbrSurvey::kInvalidDebugLineHandle) return;
+            if (used == m_boundaryVelocityLines.size()) m_boundaryVelocityLines.push_back(handle);
+            else m_boundaryVelocityLines[used] = handle;
+            ++used;
+        };
+        const auto motion = enabled && m_fluid && !m_suspended ? m_fluid->LastMovingBoundary() : std::nullopt;
+        if (motion)
+        {
+            const auto vector = [](const std::array<float, 3>& value)
+            { return XMVectorSet(value[0], value[1], value[2], 0.0f); };
+            const auto rotation = XMVectorSet(motion->rotation[0], motion->rotation[1], motion->rotation[2], motion->rotation[3]);
+            const auto center = vector(motion->center);
+            const auto com = vector(motion->centerOfMass);
+            const auto linear = vector(motion->linearVelocity);
+            const auto angular = vector(motion->angularVelocity);
+            const auto origin = XMVectorSet(float(m_origin[0]), float(m_origin[1]), float(m_origin[2]), 0.0f);
+            const auto& settings = m_fluid->Settings();
+            const auto& extent = settings.obstacle.extent;
+            const float waterY = m_initialLevel - float(m_origin[1]);
+            for (unsigned axis = 0; axis < 3; ++axis)
+            {
+                const unsigned u = (axis + 1) % 3, v = (axis + 2) % 3;
+                for (float sign : {-1.0f, 1.0f})
+                {
+                    std::array<float, 3> localNormal{}, localSide{};
+                    localNormal[axis] = sign;
+                    localSide[u] = 1.0f;
+                    const auto normal = XMVector3Rotate(vector(localNormal), rotation);
+                    const auto side = XMVector3Rotate(vector(localSide), rotation);
+                    for (float a : {-0.5f, 0.5f})
+                    {
+                        for (float b : {-0.5f, 0.5f})
+                        {
+                            std::array<float, 3> local{};
+                            local[axis] = sign * extent[axis];
+                            local[u] = a * extent[u];
+                            local[v] = b * extent[v];
+                            const auto point = center + XMVector3Rotate(vector(local), rotation);
+                            const float y = XMVectorGetY(point);
+                            if (y > waterY) continue;
+                            const float gx = XMVectorGetX(point) / settings.cellSpacing;
+                            const float gz = XMVectorGetZ(point) / settings.cellSpacing;
+                            const auto nx = settings.cells[0], nz = settings.cells[2];
+                            if (gx < 0 || gz < 0 || gx > nx || gz > nz) continue;
+                            const auto ix = std::min(static_cast<unsigned>(gx), nx - 1);
+                            const auto iz = std::min(static_cast<unsigned>(gz), nz - 1);
+                            const size_t i = size_t(iz) * (nx + 1) + ix;
+                            const float bed = std::lerp(
+                                std::lerp(m_bedHeights[i], m_bedHeights[i + 1], gx - ix),
+                                std::lerp(m_bedHeights[i + nx + 1], m_bedHeights[i + nx + 2], gx - ix), gz - iz);
+                            if (y <= bed) continue;
+
+                            const auto velocity = linear + XMVector3Cross(angular, point - com);
+                            const float speed = XMVectorGetX(XMVector3Dot(velocity, normal));
+                            if (speed <= 0.05f) continue;
+                            const float length = std::min(2.0f, speed * 0.35f);
+                            const auto start = origin + point;
+                            const auto tip = start + normal * length;
+                            const auto head = tip - normal * (length * 0.28f);
+                            line(start, tip);
+                            line(tip, head + side * (length * 0.18f));
+                            line(tip, head - side * (length * 0.18f));
+                        }
+                    }
+                }
+            }
+        }
+        while (m_boundaryVelocityLines.size() > used)
+        {
+            renderer.RemoveDebugLine(m_boundaryVelocityLines.back());
+            m_boundaryVelocityLines.pop_back();
+        }
+    }
+
     void StageWater::Stop(RtPbrSurvey::SceneRenderer& renderer)
     {
         if (!m_fluid)
             return;
         auto& engine = renderer.EngineForDebugTools();
+        SetBoundaryVelocityDebug(renderer, false);
         SetBedDebug(renderer, BedView::Off, false);
         m_bedHeights.clear();
         engine.SetWaterSurfaceEnabled(false);

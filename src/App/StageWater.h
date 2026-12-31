@@ -21,6 +21,7 @@ namespace Tank::App
         bool Step(Physics::PhysicsWorld& world, std::uint32_t body, float seconds);
         void SetPressureDebug(RtPbrSurvey::SceneRenderer& renderer, bool enabled, int layer);
         int PressureLayerCount() const noexcept;
+        void SetBoundaryVelocityDebug(RtPbrSurvey::SceneRenderer& renderer, bool enabled);
         enum class BedView { Off, Elevation, Depth };
         void SetBedDebug(RtPbrSurvey::SceneRenderer& renderer, BedView view, bool bounds);
         bool Active() const noexcept { return m_fluid != nullptr; }
@@ -41,6 +42,7 @@ namespace Tank::App
         std::vector<RtPbrSurvey::DebugLineHandle> m_bedLines;
         BedView m_bedView = BedView::Off;
         bool m_showBounds = false;
+        std::vector<RtPbrSurvey::DebugLineHandle> m_boundaryVelocityLines;
         RtPbrSurveyEngine::RenderingPath m_previous = RtPbrSurveyEngine::RenderingPath::Deferred;
         std::array<double, 3> m_origin{};
         std::array<float, 3> m_extent{};

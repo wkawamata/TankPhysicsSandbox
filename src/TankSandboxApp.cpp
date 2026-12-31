@@ -226,6 +226,8 @@ void TankSandboxApp::ParseCommandLineArgs(WCHAR* argv[], int argc)
             m_waterBedDisplay.mode = arg == L"--water-bed-debug" ? 1 : 2;
             m_waterBedDisplay.bounds = true;
         }
+        else if (arg == L"--water-wall-velocity-debug")
+            m_waterBoundaryVelocity = true;
         else if (arg == L"--water-pressure-debug")
             m_waterPressureDisplay.enabled = true;
         else if (arg == L"--water-validate")
@@ -1446,6 +1448,7 @@ void TankSandboxApp::OnIdle()
             m_waterPressureDisplay.layer);
         m_trackedVehicleMode.SetWaterBedDebug(m_sceneRenderer,
             static_cast<Tank::App::StageWater::BedView>(m_waterBedDisplay.mode), m_waterBedDisplay.bounds);
+        m_trackedVehicleMode.SetWaterBoundaryVelocityDebug(m_sceneRenderer, m_waterBoundaryVelocity);
     }
 #endif
     const auto rendererStart = PerformanceClock::now();
@@ -2493,6 +2496,10 @@ void TankSandboxApp::DrawToolUi()
                         ImGui::TextUnformatted("Tan: dry  |  Cyan: shallow  |  Blue: deep");
                     m_trackedVehicleMode.SettingsUndo().ObserveExternal(bedBefore, m_waterBedDisplay, 0,
                         [this](const auto& state) { m_waterBedDisplay = state; }, "PIC bed display");
+                    const bool boundaryBefore = m_waterBoundaryVelocity;
+                    if (ImGui::Checkbox("PIC hull push velocity", &m_waterBoundaryVelocity))
+                        m_trackedVehicleMode.SettingsUndo().ObserveExternal(boundaryBefore, m_waterBoundaryVelocity, 0,
+                            [this](bool value) { m_waterBoundaryVelocity = value; }, "PIC hull push velocity");
                 }
                 ImGui::End();
             }

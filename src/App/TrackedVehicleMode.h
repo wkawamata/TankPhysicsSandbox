@@ -57,6 +57,8 @@ public:
     { m_stageWater.SetPressureDebug(renderer, enabled, layer); }
     void SetWaterBedDebug(RtPbrSurvey::SceneRenderer& renderer, Tank::App::StageWater::BedView view, bool bounds)
     { m_stageWater.SetBedDebug(renderer, view, bounds); }
+    void SetWaterBoundaryVelocityDebug(RtPbrSurvey::SceneRenderer& renderer, bool enabled)
+    { m_stageWater.SetBoundaryVelocityDebug(renderer, enabled); }
     bool HasStageWater() const { return m_stageWater.Active(); }
     bool ReportStageWater(FILE* log) { return m_stageWater.Report(log); }
     void StopStageWater(RtPbrSurvey::SceneRenderer& renderer) { m_stageWater.Stop(renderer); }

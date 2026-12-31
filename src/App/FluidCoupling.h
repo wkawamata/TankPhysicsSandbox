@@ -55,6 +55,7 @@ namespace Tank::App
         const FluidTickTiming& LastTiming() const noexcept { return m_timing; }
         [[nodiscard]] HRESULT EnableOutlet(ID3D12Device& device, float referenceLevel) noexcept;
         std::optional<RtFluid::PicOutletSample> LastOutlet() const noexcept { return m_outletSample; }
+        const std::optional<RtFluid::PicObstacleMotion>& LastMovingBoundary() const noexcept { return m_lastMotion; }
         const RtFluid::PicPressureImpulse& LastPressure() const noexcept { return m_lastPressure; }
         const RtFluid::PicPressureImpulse& LastRawPressure() const noexcept { return m_lastRawPressure; }
         float LastPressureScale() const noexcept { return m_lastPressureScale; }
@@ -107,6 +108,7 @@ namespace Tank::App
         bool m_outletPending = false;
         UINT64 m_timerFrequency = 0;
         FluidTickTiming m_timing;
+        std::optional<RtFluid::PicObstacleMotion> m_lastMotion;
         RtFluid::PicPressureImpulse m_lastPressure{};
         RtFluid::PicPressureImpulse m_lastRawPressure{};
         float m_lastPressureScale = 1;
