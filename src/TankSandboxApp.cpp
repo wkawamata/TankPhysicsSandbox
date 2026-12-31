@@ -1588,6 +1588,16 @@ void TankSandboxApp::OnIdle()
             std::fprintf(m_logFile, "[WATER TICK] %d,%s,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f\n",
                 state.stepIndex, water.Active() ? water.LastPhase() : "dry", state.bodyPosition.x,
                 timing.intervalMs, timing.Phase(CpuPhase::Simulation), tick.gpuMs, tick.fenceMs, tick.joltMs);
+            if (m_waterPressureReaction)
+            {
+                if (const auto reaction = water.LastPressureReaction())
+                {
+                    const auto length = [](const DirectX::XMFLOAT3& v) { return std::hypot(v.x, v.y, v.z); };
+                    std::fprintf(m_logFile, "[PIC REACTION] %d,%.3f,%.3f,%.3f,%.3f,%.6f\n",
+                        state.stepIndex, length(reaction->rawForce), length(reaction->appliedForce),
+                        length(reaction->rawTorque), length(reaction->appliedTorque), reaction->appliedScale);
+                }
+            }
         }
         // Work-meter samples describe completed GPU frames and can arrive later than the host sample.
         const auto uiFrame = m_sceneRenderer.GetUiFrameContext();
