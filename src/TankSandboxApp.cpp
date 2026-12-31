@@ -226,6 +226,8 @@ void TankSandboxApp::ParseCommandLineArgs(WCHAR* argv[], int argc)
             m_waterBedDisplay.mode = arg == L"--water-bed-debug" ? 1 : 2;
             m_waterBedDisplay.bounds = true;
         }
+        else if (arg == L"--water-reaction-debug")
+            m_waterPressureReaction = true;
         else if (arg == L"--water-wall-velocity-debug")
             m_waterBoundaryVelocity = true;
         else if (arg == L"--water-pressure-debug")
@@ -1449,6 +1451,7 @@ void TankSandboxApp::OnIdle()
         m_trackedVehicleMode.SetWaterBedDebug(m_sceneRenderer,
             static_cast<Tank::App::StageWater::BedView>(m_waterBedDisplay.mode), m_waterBedDisplay.bounds);
         m_trackedVehicleMode.SetWaterBoundaryVelocityDebug(m_sceneRenderer, m_waterBoundaryVelocity);
+        m_trackedVehicleMode.SetWaterPressureReactionDebug(m_sceneRenderer, m_waterPressureReaction);
     }
 #endif
     const auto rendererStart = PerformanceClock::now();
@@ -2500,6 +2503,30 @@ void TankSandboxApp::DrawToolUi()
                     if (ImGui::Checkbox("PIC hull push velocity", &m_waterBoundaryVelocity))
                         m_trackedVehicleMode.SettingsUndo().ObserveExternal(boundaryBefore, m_waterBoundaryVelocity, 0,
                             [this](bool value) { m_waterBoundaryVelocity = value; }, "PIC hull push velocity");
+
+                    const bool reactionBefore = m_waterPressureReaction;
+                    if (ImGui::Checkbox("PIC pressure reaction", &m_waterPressureReaction))
+                        m_trackedVehicleMode.SettingsUndo().ObserveExternal(reactionBefore, m_waterPressureReaction, 0,
+                            [this](bool value) { m_waterPressureReaction = value; }, "PIC pressure reaction");
+                    if (m_waterPressureReaction)
+                    {
+                        if (const auto reaction = m_trackedVehicleMode.Water().LastPressureReaction())
+                        {
+                            ImGui::Text("Applied scale: %.1f%%", 100.0f * reaction->appliedScale);
+                            ImGui::Text("Force XYZ (N)       Raw / Applied");
+                            ImGui::Text("Raw      %+8.0f %+8.0f %+8.0f",
+                                reaction->rawForce.x, reaction->rawForce.y, reaction->rawForce.z);
+                            ImGui::Text("Applied  %+8.0f %+8.0f %+8.0f",
+                                reaction->appliedForce.x, reaction->appliedForce.y, reaction->appliedForce.z);
+                            ImGui::TextUnformatted("Torque XYZ (N m) at center of mass");
+                            ImGui::Text("Raw      %+8.0f %+8.0f %+8.0f",
+                                reaction->rawTorque.x, reaction->rawTorque.y, reaction->rawTorque.z);
+                            ImGui::Text("Applied  %+8.0f %+8.0f %+8.0f",
+                                reaction->appliedTorque.x, reaction->appliedTorque.y, reaction->appliedTorque.z);
+                            ImGui::TextUnformatted("Force arrows: pink raw, cyan applied");
+                        }
+                        else ImGui::TextUnformatted("No coupled hull sample");
+                    }
                 }
                 ImGui::End();
             }

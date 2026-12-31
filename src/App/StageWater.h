@@ -21,6 +21,15 @@ namespace Tank::App
         bool Step(Physics::PhysicsWorld& world, std::uint32_t body, float seconds);
         void SetPressureDebug(RtPbrSurvey::SceneRenderer& renderer, bool enabled, int layer);
         int PressureLayerCount() const noexcept;
+        struct PressureReaction
+        {
+            DirectX::XMFLOAT3 origin;
+            DirectX::XMFLOAT3 rawForce, appliedForce;
+            DirectX::XMFLOAT3 rawTorque, appliedTorque;
+            float appliedScale;
+        };
+        std::optional<PressureReaction> LastPressureReaction() const noexcept;
+        void SetPressureReactionDebug(RtPbrSurvey::SceneRenderer& renderer, bool enabled);
         void SetBoundaryVelocityDebug(RtPbrSurvey::SceneRenderer& renderer, bool enabled);
         enum class BedView { Off, Elevation, Depth };
         void SetBedDebug(RtPbrSurvey::SceneRenderer& renderer, BedView view, bool bounds);
@@ -43,6 +52,7 @@ namespace Tank::App
         BedView m_bedView = BedView::Off;
         bool m_showBounds = false;
         std::vector<RtPbrSurvey::DebugLineHandle> m_boundaryVelocityLines;
+        std::array<RtPbrSurvey::DebugLineHandle, 6> m_pressureReactionLines{};
         RtPbrSurveyEngine::RenderingPath m_previous = RtPbrSurveyEngine::RenderingPath::Deferred;
         std::array<double, 3> m_origin{};
         std::array<float, 3> m_extent{};

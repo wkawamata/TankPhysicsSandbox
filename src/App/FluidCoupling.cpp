@@ -461,7 +461,6 @@ namespace Tank::App
         }
 
         const float dt = m_simulation.Settings().timeStep;
-        m_lastMotion = motion;
         m_lastRawPressure = sample.impulse;
         m_lastPressureScale = 1;
         if (limits.linearAcceleration > 0 && limits.angularAcceleration > 0)
@@ -498,6 +497,7 @@ namespace Tank::App
             return E_UNEXPECTED;
         }
 
+        m_lastMotion = motion;
         m_lastPressure = sample.impulse;
         StepWorld(world, dt);
         ++m_tick;

@@ -374,11 +374,88 @@ namespace Tank::App
         }
     }
 
+    std::optional<StageWater::PressureReaction> StageWater::LastPressureReaction() const noexcept
+    {
+        if (!m_fluid || m_suspended || !m_fluid->LastMovingBoundary()) return std::nullopt;
+        using namespace DirectX;
+        const auto& center = m_fluid->LastMovingBoundary()->centerOfMass;
+        const auto vector = [](const std::array<float, 3>& value)
+        { return XMVectorSet(value[0], value[1], value[2], 0.0f); };
+        const auto com = vector(center);
+        const float inverseStep = 1.0f / m_fluid->Settings().timeStep;
+        const auto convert = [&](const RtFluid::PicPressureImpulse& impulse, XMFLOAT3& force, XMFLOAT3& torque)
+        {
+            const auto linear = vector(impulse.linear);
+            XMStoreFloat3(&force, linear * inverseStep);
+            XMStoreFloat3(&torque, (vector(impulse.angular) - XMVector3Cross(com, linear)) * inverseStep);
+        };
+        PressureReaction reaction{};
+        reaction.origin = {float(m_origin[0]) + center[0], float(m_origin[1]) + center[1],
+                           float(m_origin[2]) + center[2]};
+        reaction.appliedScale = m_fluid->LastPressureScale();
+        convert(m_fluid->LastRawPressure(), reaction.rawForce, reaction.rawTorque);
+        convert(m_fluid->LastPressure(), reaction.appliedForce, reaction.appliedTorque);
+        return reaction;
+    }
+
+    void StageWater::SetPressureReactionDebug(RtPbrSurvey::SceneRenderer& renderer, bool enabled)
+    {
+        using namespace DirectX;
+        const auto reaction = enabled ? LastPressureReaction() : std::nullopt;
+        const auto update = [&](size_t i, FXMVECTOR from, FXMVECTOR to, XMFLOAT4 color)
+        {
+            RtPbrSurvey::DebugLineDesc desc;
+            XMStoreFloat3(&desc.start, from);
+            XMStoreFloat3(&desc.end, to);
+            desc.color = color;
+            desc.depthMode = RtPbrSurvey::DebugLineDepthMode::Overlay;
+            auto& handle = m_pressureReactionLines[i];
+            if (!renderer.UpdateDebugLine(handle, desc)) handle = renderer.AddDebugLine(desc);
+        };
+        const auto arrow = [&](size_t first, const XMFLOAT3& force, XMFLOAT4 color, float sideShift)
+        {
+            const auto vector = XMLoadFloat3(&force);
+            const float magnitude = XMVectorGetX(XMVector3Length(vector));
+            if (magnitude > 1.0f)
+            {
+                const auto direction = vector / magnitude;
+                const auto up = std::abs(XMVectorGetY(direction)) < 0.9f ?
+                    XMVectorSet(0, 1, 0, 0) : XMVectorSet(0, 0, 1, 0);
+                const auto side = XMVector3Normalize(XMVector3Cross(direction, up));
+                const float length = std::min(4.0f, magnitude / 4000.0f);
+                const auto start = XMLoadFloat3(&reaction->origin) + side * sideShift;
+                const auto tip = start + direction * length;
+                const auto head = tip - direction * (length * 0.24f);
+                update(first, start, tip, color);
+                update(first + 1, tip, head + side * (length * 0.14f), color);
+                update(first + 2, tip, head - side * (length * 0.14f), color);
+                return;
+            }
+            for (size_t i = first; i < first + 3; ++i)
+            {
+                if (m_pressureReactionLines[i]) renderer.RemoveDebugLine(m_pressureReactionLines[i]);
+                m_pressureReactionLines[i] = 0;
+            }
+        };
+        if (reaction)
+        {
+            arrow(0, reaction->rawForce, {1.0f, 0.35f, 0.75f, 1.0f}, -0.18f);
+            arrow(3, reaction->appliedForce, {0.2f, 1.0f, 1.0f, 1.0f}, 0.18f);
+            return;
+        }
+        for (auto& handle : m_pressureReactionLines)
+        {
+            if (handle) renderer.RemoveDebugLine(handle);
+            handle = 0;
+        }
+    }
+
     void StageWater::Stop(RtPbrSurvey::SceneRenderer& renderer)
     {
         if (!m_fluid)
             return;
         auto& engine = renderer.EngineForDebugTools();
+        SetPressureReactionDebug(renderer, false);
         SetBoundaryVelocityDebug(renderer, false);
         SetBedDebug(renderer, BedView::Off, false);
         m_bedHeights.clear();
