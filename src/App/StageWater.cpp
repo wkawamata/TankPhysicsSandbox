@@ -87,7 +87,7 @@ namespace Tank::App
         const Physics::TankShapeSettings& hull, std::string& error, bool timing, bool adaptive, bool outletFeedback)
     {
         Stop(renderer);
-        const auto heights = RasterizeBed(area, meshes);
+        auto heights = RasterizeBed(area, meshes);
         if (!std::ranges::all_of(heights, [](float v) { return std::isfinite(v); }))
         {
             error = "Water grid requires hit-mesh ground at every XZ node.";
@@ -135,6 +135,7 @@ namespace Tank::App
         }
         fluid->SetPaused(false);
         m_fluid = std::move(fluid);
+        m_bedHeights = std::move(heights);
         m_fixedTicks = m_bodyTicks = m_wetTicks = m_fixedAfterWet = 0;
         m_peakForce = 0;
         m_failed = false;
@@ -210,11 +211,85 @@ namespace Tank::App
         renderer.EngineForDebugTools().SetFluidDebugGlyphs(glyphs, true);
     }
 
+    void StageWater::SetBedDebug(RtPbrSurvey::SceneRenderer& renderer, BedView view, bool bounds)
+    {
+        if (!m_fluid || (view == m_bedView && bounds == m_showBounds)) return;
+        for (const auto line : m_bedLines) renderer.RemoveDebugLine(line);
+        m_bedLines.clear();
+        m_bedView = view;
+        m_showBounds = bounds;
+        const auto addLine = [&](DirectX::XMFLOAT3 start, DirectX::XMFLOAT3 end, DirectX::XMFLOAT4 color)
+        {
+            const auto handle = renderer.AddDebugLine(
+                {start, end, color, true, RtPbrSurvey::DebugLineDepthMode::Overlay});
+            if (handle != RtPbrSurvey::kInvalidDebugLineHandle) m_bedLines.push_back(handle);
+        };
+        const auto world = [&](float x, float y, float z)
+        {
+            return DirectX::XMFLOAT3{float(m_origin[0]) + x, float(m_origin[1]) + y, float(m_origin[2]) + z};
+        };
+        if (bounds)
+        {
+            for (unsigned corner = 0; corner < 8; ++corner)
+            {
+                const auto position = [&](unsigned bits)
+                {
+                    return world((bits & 1) ? m_extent[0] : 0, (bits & 2) ? m_extent[1] : 0,
+                        (bits & 4) ? m_extent[2] : 0);
+                };
+                for (const unsigned axis : {1u, 2u, 4u})
+                    if (!(corner & axis))
+                        addLine(position(corner), position(corner | axis), {1.0f, 0.85f, 0.2f, 1.0f});
+            }
+        }
+        if (view == BedView::Off) return;
+
+        const auto& settings = m_fluid->Settings();
+        const auto [nx, ny, nz] = settings.cells;
+        const float spacing = settings.cellSpacing;
+        // Keep a 64 x 64 patch below the shared renderer's line budget.
+        constexpr unsigned stride = 4;
+        const auto [lowest, highest] = std::minmax_element(m_bedHeights.begin(), m_bedHeights.end());
+        const float waterY = m_initialLevel - float(m_origin[1]);
+        const auto height = [&](unsigned x, unsigned z) { return m_bedHeights[size_t(z) * (nx + 1) + x]; };
+        const auto segment = [&](unsigned x, unsigned z, unsigned nextX, unsigned nextZ)
+        {
+            const float a = height(x, z), b = height(nextX, nextZ);
+            const float y = (a + b) * 0.5f;
+            DirectX::XMFLOAT4 color;
+            if (view == BedView::Depth)
+            {
+                const float depth = waterY - y;
+                const float t = std::clamp(depth / std::max(waterY - *lowest, 0.01f), 0.0f, 1.0f);
+                color = depth <= 0 ? DirectX::XMFLOAT4{0.65f, 0.54f, 0.36f, 1.0f} :
+                    DirectX::XMFLOAT4{0.10f, std::lerp(1.0f, 0.35f, t), 1.0f, 1.0f};
+            }
+            else
+            {
+                const float t = std::clamp((y - *lowest) / std::max(*highest - *lowest, 0.01f), 0.0f, 1.0f);
+                color = {std::lerp(0.15f, 1.0f, t), std::lerp(0.6f, 0.38f, t), std::lerp(1.0f, 0.1f, t), 1.0f};
+            }
+            addLine(world(x * spacing, a, z * spacing), world(nextX * spacing, b, nextZ * spacing), color);
+        };
+        for (unsigned z = 0;; z = std::min(z + stride, nz))
+        {
+            for (unsigned x = 0;; x = std::min(x + stride, nx))
+            {
+                if (x < nx) segment(x, z, std::min(x + stride, nx), z);
+                if (z < nz) segment(x, z, x, std::min(z + stride, nz));
+                if (x == nx) break;
+            }
+            if (z == nz) break;
+        }
+    }
+
     void StageWater::Stop(RtPbrSurvey::SceneRenderer& renderer)
     {
         if (!m_fluid)
             return;
         auto& engine = renderer.EngineForDebugTools();
+        SetBedDebug(renderer, BedView::Off, false);
+        m_bedHeights.clear();
         engine.SetWaterSurfaceEnabled(false);
         engine.SetWaterEffects(true, false);
         engine.SetFluidDebugGlyphs({}, true);

@@ -221,6 +221,11 @@ void TankSandboxApp::ParseCommandLineArgs(WCHAR* argv[], int argc)
             m_stageFoam = false;
         else if (arg == L"--no-stage-splash")
             m_stageSplash = false;
+        else if (arg == L"--water-bed-debug" || arg == L"--water-depth-debug")
+        {
+            m_waterBedDisplay.mode = arg == L"--water-bed-debug" ? 1 : 2;
+            m_waterBedDisplay.bounds = true;
+        }
         else if (arg == L"--water-pressure-debug")
             m_waterPressureDisplay.enabled = true;
         else if (arg == L"--water-validate")
@@ -1439,6 +1444,8 @@ void TankSandboxApp::OnIdle()
         m_sceneRenderer.EngineForDebugTools().SetWaterEffects(m_stageFoam, m_stageSplash);
         m_trackedVehicleMode.SetWaterPressureDebug(m_sceneRenderer, m_waterPressureDisplay.enabled,
             m_waterPressureDisplay.layer);
+        m_trackedVehicleMode.SetWaterBedDebug(m_sceneRenderer,
+            static_cast<Tank::App::StageWater::BedView>(m_waterBedDisplay.mode), m_waterBedDisplay.bounds);
     }
 #endif
     const auto rendererStart = PerformanceClock::now();
@@ -2477,6 +2484,15 @@ void TankSandboxApp::DrawToolUi()
                     m_trackedVehicleMode.SettingsUndo().ObserveExternal(before, m_waterPressureDisplay,
                         toggled ? 0 : ImGui::GetActiveID(),
                         [this](const auto& state) { m_waterPressureDisplay = state; }, "PIC pressure display");
+                    const auto bedBefore = m_waterBedDisplay;
+                    ImGui::Combo("PIC bed", &m_waterBedDisplay.mode, "Off\0Elevation\0Water depth\0");
+                    ImGui::Checkbox("PIC grid bounds", &m_waterBedDisplay.bounds);
+                    if (m_waterBedDisplay.mode == 1)
+                        ImGui::TextUnformatted("Blue: low bed  |  Orange: high bed");
+                    else if (m_waterBedDisplay.mode == 2)
+                        ImGui::TextUnformatted("Tan: dry  |  Cyan: shallow  |  Blue: deep");
+                    m_trackedVehicleMode.SettingsUndo().ObserveExternal(bedBefore, m_waterBedDisplay, 0,
+                        [this](const auto& state) { m_waterBedDisplay = state; }, "PIC bed display");
                 }
                 ImGui::End();
             }

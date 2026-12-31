@@ -21,6 +21,8 @@ namespace Tank::App
         bool Step(Physics::PhysicsWorld& world, std::uint32_t body, float seconds);
         void SetPressureDebug(RtPbrSurvey::SceneRenderer& renderer, bool enabled, int layer);
         int PressureLayerCount() const noexcept;
+        enum class BedView { Off, Elevation, Depth };
+        void SetBedDebug(RtPbrSurvey::SceneRenderer& renderer, BedView view, bool bounds);
         bool Active() const noexcept { return m_fluid != nullptr; }
         bool Report(FILE* log);
         void SetInlet(RtFluid::PicInletTarget target) { if (m_fluid) m_fluid->SetInlet(target); }
@@ -35,6 +37,10 @@ namespace Tank::App
 
     private:
         std::unique_ptr<FluidCoupling> m_fluid;
+        std::vector<float> m_bedHeights;
+        std::vector<RtPbrSurvey::DebugLineHandle> m_bedLines;
+        BedView m_bedView = BedView::Off;
+        bool m_showBounds = false;
         RtPbrSurveyEngine::RenderingPath m_previous = RtPbrSurveyEngine::RenderingPath::Deferred;
         std::array<double, 3> m_origin{};
         std::array<float, 3> m_extent{};
