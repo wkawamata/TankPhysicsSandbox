@@ -27,6 +27,8 @@ namespace Tank::App
             DirectX::XMFLOAT3 rawForce, appliedForce;
             DirectX::XMFLOAT3 rawTorque, appliedTorque;
             float appliedScale;
+            float maxAbsContactPressure;
+            float contactFaceSamples;
         };
         std::optional<PressureReaction> LastPressureReaction() const noexcept;
         void SetPressureReactionDebug(RtPbrSurvey::SceneRenderer& renderer, bool enabled);

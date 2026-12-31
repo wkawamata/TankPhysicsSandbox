@@ -1593,9 +1593,10 @@ void TankSandboxApp::OnIdle()
                 if (const auto reaction = water.LastPressureReaction())
                 {
                     const auto length = [](const DirectX::XMFLOAT3& v) { return std::hypot(v.x, v.y, v.z); };
-                    std::fprintf(m_logFile, "[PIC REACTION] %d,%.3f,%.3f,%.3f,%.3f,%.6f\n",
+                    std::fprintf(m_logFile, "[PIC REACTION] %d,%.3f,%.3f,%.3f,%.3f,%.6f,%.3f,%.0f\n",
                         state.stepIndex, length(reaction->rawForce), length(reaction->appliedForce),
-                        length(reaction->rawTorque), length(reaction->appliedTorque), reaction->appliedScale);
+                        length(reaction->rawTorque), length(reaction->appliedTorque), reaction->appliedScale,
+                        reaction->maxAbsContactPressure, reaction->contactFaceSamples);
                 }
             }
         }

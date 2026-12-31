@@ -393,7 +393,10 @@ namespace Tank::App
         reaction.origin = {float(m_origin[0]) + center[0], float(m_origin[1]) + center[1],
                            float(m_origin[2]) + center[2]};
         reaction.appliedScale = m_fluid->LastPressureScale();
-        convert(m_fluid->LastRawPressure(), reaction.rawForce, reaction.rawTorque);
+        const auto& raw = m_fluid->LastRawPressure();
+        reaction.maxAbsContactPressure = raw.maxAbsContactPressure;
+        reaction.contactFaceSamples = raw.contactFaceSamples;
+        convert(raw, reaction.rawForce, reaction.rawTorque);
         convert(m_fluid->LastPressure(), reaction.appliedForce, reaction.appliedTorque);
         return reaction;
     }
