@@ -396,6 +396,19 @@ namespace Tank::App
         const auto& raw = m_fluid->LastRawPressure();
         reaction.maxAbsContactPressure = raw.maxAbsContactPressure;
         reaction.contactFaceSamples = raw.contactFaceSamples;
+        const auto& cells = m_fluid->Settings().cells;
+        if (raw.peakCell >= 1.0f && raw.peakCell <= m_fluid->Settings().CellCount())
+        {
+            const unsigned index = static_cast<unsigned>(raw.peakCell) - 1;
+            reaction.peakCell = std::array{index % cells[0], (index / cells[0]) % cells[1],
+                                           index / (cells[0] * cells[1])};
+            reaction.peakSubstep = static_cast<unsigned>(raw.peakSubstep);
+            reaction.peakNeighborKinds = static_cast<unsigned>(raw.peakNeighborKinds);
+            reaction.peakSignedPressure = raw.peakSignedPressure;
+            reaction.peakDiagonal = raw.peakDiagonal;
+            reaction.peakDivergenceBefore = raw.peakDivergenceBefore;
+            reaction.peakDivergenceAfter = raw.peakDivergenceAfter;
+        }
         convert(raw, reaction.rawForce, reaction.rawTorque);
         convert(m_fluid->LastPressure(), reaction.appliedForce, reaction.appliedTorque);
         return reaction;

@@ -1597,6 +1597,13 @@ void TankSandboxApp::OnIdle()
                         state.stepIndex, length(reaction->rawForce), length(reaction->appliedForce),
                         length(reaction->rawTorque), length(reaction->appliedTorque), reaction->appliedScale,
                         reaction->maxAbsContactPressure, reaction->contactFaceSamples);
+                    if (const auto& cell = reaction->peakCell)
+                    {
+                        std::fprintf(m_logFile, "[PIC PEAK CELL] %d,%u,%u,%u,%u,%.3f,%.3f,%.5f,%.5f,%u\n",
+                            state.stepIndex, (*cell)[0], (*cell)[1], (*cell)[2], reaction->peakSubstep,
+                            reaction->peakSignedPressure, reaction->peakDiagonal, reaction->peakDivergenceBefore,
+                            reaction->peakDivergenceAfter, reaction->peakNeighborKinds);
+                    }
                 }
             }
         }

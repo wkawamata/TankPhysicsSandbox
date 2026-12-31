@@ -29,6 +29,12 @@ namespace Tank::App
             float appliedScale;
             float maxAbsContactPressure;
             float contactFaceSamples;
+            std::optional<std::array<unsigned, 3>> peakCell;
+            unsigned peakSubstep;
+            unsigned peakNeighborKinds;
+            float peakSignedPressure;
+            float peakDiagonal;
+            float peakDivergenceBefore, peakDivergenceAfter;
         };
         std::optional<PressureReaction> LastPressureReaction() const noexcept;
         void SetPressureReactionDebug(RtPbrSurvey::SceneRenderer& renderer, bool enabled);
