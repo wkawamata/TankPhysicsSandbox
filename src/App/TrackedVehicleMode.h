@@ -97,6 +97,7 @@ public:
     Engine::Scene& GetScene();
 
     Tank::Physics::TrackedVehicleTest& Test() { return m_test; }
+    bool& ShowContactLoads() { return m_showContactLoads; }
     const Tank::Physics::TrackedVehicleTestState& TestState() const { return m_test.State(); }
     const Tank::Physics::TrackedDriverInput& DriverInput() const { return m_test.DriverInput(); }
     Tank::Rendering::MortarRangeCue MortarRangeCue() const;
@@ -264,6 +265,9 @@ private:
     bool m_active = false;
     std::array<RtPbrSurvey::DebugLineHandle, 32> m_mortarRangeLines = {};
     std::vector<RtPbrSurvey::DebugLineHandle> m_assaultTracerLines;
+    void UpdateContactLoadOverlay(RtPbrSurvey::SceneRenderer& renderer);
+    std::vector<RtPbrSurvey::DebugLineHandle> m_contactLoadLines;
+    bool m_showContactLoads = false;
     std::uint64_t m_lastAssaultRoundsFired = 0;
     bool m_lastLoggedMortarVisible = false;
     bool m_mapCleared = false;

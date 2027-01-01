@@ -452,6 +452,8 @@ void TrackedVehicleMode::Exit(RtPbrSurvey::SceneRenderer& renderer)
     m_settingsUndo.Clear();
     for (const auto handle : m_assaultTracerLines) renderer.RemoveDebugLine(handle);
     m_assaultTracerLines.clear();
+    for (const auto handle : m_contactLoadLines) renderer.RemoveDebugLine(handle);
+    m_contactLoadLines.clear();
     m_presenter.Clear();
     m_mapHitMeshOverlayInstances.clear();
     m_mapVisualNodes.clear();
@@ -856,6 +858,62 @@ void TrackedVehicleMode::UpdateInput(
     m_test.SetInput(input);
 }
 
+void TrackedVehicleMode::UpdateContactLoadOverlay(RtPbrSurvey::SceneRenderer& renderer)
+{
+    using namespace DirectX;
+    size_t used = 0;
+    auto line = [&](FXMVECTOR a, FXMVECTOR b, const XMFLOAT4& color)
+    {
+        RtPbrSurvey::DebugLineDesc desc;
+        XMStoreFloat3(&desc.start, a);
+        XMStoreFloat3(&desc.end, b);
+        desc.color = color;
+        desc.depthMode = RtPbrSurvey::DebugLineDepthMode::Overlay;
+        if (used == m_contactLoadLines.size())
+            m_contactLoadLines.push_back(RtPbrSurvey::kInvalidDebugLineHandle);
+        auto& handle = m_contactLoadLines[used++];
+        if (!renderer.UpdateDebugLine(handle, desc)) handle = renderer.AddDebugLine(desc);
+    };
+    auto contact = [&](const auto& position, const auto& normal, float newtons, const DirectX::XMFLOAT4& color)
+    {
+        const auto p = XMVectorSet(position.x, position.y, position.z, 0.0f);
+        const auto n = XMVectorSet(normal.x, normal.y, normal.z, 0.0f);
+        constexpr float marker = 0.055f;
+        for (const auto axis : {XMVectorSet(marker, 0, 0, 0), XMVectorSet(0, marker, 0, 0),
+             XMVectorSet(0, 0, marker, 0)})
+            line(p - axis, p + axis, color);
+        if (newtons <= 0.0f) return;
+        const float length = (std::min)(1.5f, newtons / 20000.0f);
+        const auto tip = p + n * length;
+        const auto reference = std::abs(normal.y) < 0.9f ? XMVectorSet(0, 1, 0, 0) : XMVectorSet(1, 0, 0, 0);
+        const auto side = XMVector3Normalize(XMVector3Cross(n, reference));
+        line(p, tip, color);
+        line(tip, tip - n * (length * 0.25f) + side * (length * 0.12f), color);
+        line(tip, tip - n * (length * 0.25f) - side * (length * 0.12f), color);
+    };
+
+    if (m_showContactLoads)
+    {
+        const auto& state = m_test.State();
+        for (int i = 0; i < state.wheelCount; ++i)
+        {
+            const auto& wheel = state.wheels[i];
+            if (wheel.hasContact)
+                contact(wheel.contactPosition, wheel.contactNormal,
+                    (std::max)(0.0f, wheel.suspensionImpulseNewtonSeconds) / kPhysicsFixedDt,
+                    wheel.trackIndex == 0 ? DirectX::XMFLOAT4{0.1f, 0.9f, 1.0f, 1.0f}
+                                          : DirectX::XMFLOAT4{0.2f, 1.0f, 0.35f, 1.0f});
+        }
+        for (const auto& hull : m_test.QueryHullContacts(kPhysicsFixedDt))
+            contact(hull.position, hull.normal, hull.estimatedSupportNewtons, {1.0f, 0.45f, 0.1f, 1.0f});
+    }
+    while (m_contactLoadLines.size() > used)
+    {
+        renderer.RemoveDebugLine(m_contactLoadLines.back());
+        m_contactLoadLines.pop_back();
+    }
+}
+
 void TrackedVehicleMode::Step(
     RtPbrSurvey::SceneRenderer& renderer,
     Tank::App::CameraController& cameraController)
@@ -930,6 +988,7 @@ void TrackedVehicleMode::Step(
         m_singleStep = false;
     }
 
+    UpdateContactLoadOverlay(renderer);
     if (Engine::CameraState* camera = ActiveCamera())
     {
         const auto& aim = m_test.State().mortarAim;

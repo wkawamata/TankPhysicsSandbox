@@ -1345,6 +1345,77 @@ namespace Tank::Physics
         return m_impl->controller.ApplyRecoilImpulse(impulseNewtonSeconds);
     }
 
+    std::vector<TrackedVehicleTest::HullContact> TrackedVehicleTest::QueryHullContacts(float stepSeconds)
+    {
+        if (!m_impl) return {};
+        auto& system = m_impl->world.GetPhysicsSystem();
+        const JPH::BodyID body(m_impl->controller.BodyId());
+        const auto shape = system.GetBodyInterface().GetShape(body);
+        if (!shape) return {};
+
+        const auto transform = system.GetBodyInterface().GetCenterOfMassTransform(body);
+        const auto origin = transform.GetTranslation();
+        JPH::CollideShapeSettings settings;
+        settings.mMaxSeparationDistance = system.GetPhysicsSettings().mPenetrationSlop;
+        JPH::AllHitCollisionCollector<JPH::CollideShapeCollector> hits;
+        system.GetNarrowPhaseQuery().CollideShape(shape, JPH::Vec3::sReplicate(1.0f),
+            transform, settings, origin, hits, {}, {}, JPH::IgnoreSingleBodyFilter(body));
+        hits.Sort();
+
+        std::vector<HullContact> contacts;
+        for (const auto& hit : hits.mHits)
+        {
+            if (contacts.size() == 32) break;
+            const auto axis = hit.mPenetrationAxis;
+            if (axis.LengthSq() < 1.0e-10f) continue;
+            const auto normal = -axis.Normalized();
+            const auto point = origin + hit.mContactPointOn1;
+            const Vec3 position{float(point.GetX()), float(point.GetY()), float(point.GetZ())};
+            const bool duplicate = std::any_of(contacts.begin(), contacts.end(), [&](const auto& contact)
+            {
+                const auto delta = JPH::Vec3(position.x - contact.position.x,
+                    position.y - contact.position.y, position.z - contact.position.z);
+                return delta.LengthSq() < 0.0025f &&
+                    normal.Dot(JPH::Vec3(contact.normal.x, contact.normal.y, contact.normal.z)) > 0.95f;
+            });
+            if (!duplicate)
+                contacts.push_back({position, {normal.GetX(), normal.GetY(), normal.GetZ()}});
+        }
+
+        // Estimate static support only. Jolt's shape query provides geometry, not solved hull impulses.
+        const auto& motion = m_state.motionObservation;
+        const auto gravity = system.GetGravity();
+        if (stepSeconds <= 0.0f || !motion.allFinite || gravity.LengthSq() < 1.0e-10f ||
+            motion.linearSpeedMetersPerSecond > 0.1f || motion.angularSpeedRadiansPerSecond > 0.1f)
+            return contacts;
+
+        const auto up = -gravity.Normalized();
+        float remaining = m_impl->controller.Settings().chassisMassKg * gravity.Length();
+        for (int i = 0; i < m_state.wheelCount; ++i)
+        {
+            const auto& wheel = m_state.wheels[i];
+            if (wheel.hasContact)
+                remaining -= (std::max)(0.0f, wheel.suspensionImpulseNewtonSeconds) / stepSeconds *
+                    up.Dot(JPH::Vec3(wheel.contactNormal.x, wheel.contactNormal.y, wheel.contactNormal.z));
+        }
+        float weight = 0.0f;
+        for (const auto& contact : contacts)
+        {
+            const float alignment = up.Dot(JPH::Vec3(contact.normal.x, contact.normal.y, contact.normal.z));
+            if (alignment > 0.1f) weight += alignment;
+        }
+        if (weight > 0.0f)
+        {
+            for (auto& contact : contacts)
+            {
+                const float alignment = up.Dot(JPH::Vec3(contact.normal.x, contact.normal.y, contact.normal.z));
+                if (alignment > 0.1f)
+                    contact.estimatedSupportNewtons = (std::max)(0.0f, remaining) / weight;
+            }
+        }
+        return contacts;
+    }
+
     TrackedVehicleTestState TrackedVehicleTest::Step(float deltaTimeSeconds, const WorldStep& worldStep)
     {
         if (m_impl == nullptr)

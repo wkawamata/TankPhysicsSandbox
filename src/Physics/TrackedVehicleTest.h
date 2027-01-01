@@ -200,6 +200,13 @@ namespace Tank::Physics
         using WorldStep = std::function<bool(PhysicsWorld&, std::uint32_t, float)>;
         TrackedVehicleTestState Step(float deltaTimeSeconds, const WorldStep& worldStep = {});
         const TrackedVehicleTestState& State() const { return m_state; }
+        struct HullContact
+        {
+            Vec3 position;
+            Vec3 normal;
+            float estimatedSupportNewtons = 0.0f;
+        };
+        std::vector<HullContact> QueryHullContacts(float stepSeconds);
         const TankInput& Input() const;
         const TrackedDriverInput& DriverInput() const;
         const TankSettings& Settings() const;

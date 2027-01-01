@@ -551,6 +551,7 @@ void TankSandboxApp::OnInit()
     };
 
     m_trackedVehiclePanelCtx.state = &m_trackedVehicleMode.Test().State();
+    m_trackedVehiclePanelCtx.showContactLoads = &m_trackedVehicleMode.ShowContactLoads();
     m_trackedVehiclePanelCtx.activeMapName = &m_trackedVehicleMode.ActiveMapName();
     m_trackedVehiclePanelCtx.physicsDebugOverlay = &m_trackedVehicleMode.PhysicsDebugOverlay();
     m_trackedVehiclePanelCtx.cameraWindowVisible = &m_cameraWindowVisible;

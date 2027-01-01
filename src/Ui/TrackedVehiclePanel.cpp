@@ -272,6 +272,15 @@ namespace Ui
 			}
 			if (ImGui::CollapsingHeader("Motion / Stop Diagnostics"))
 			{
+				if (ctx.showContactLoads != nullptr)
+				{
+					ImGui::Checkbox("3D contact loads", ctx.showContactLoads);
+					if (*ctx.showContactLoads)
+					{
+						ImGui::TextUnformatted("Cyan: left track | Green: right track | Orange: hull");
+						ImGui::TextUnformatted("Normal load: 20 kN/m | Hull: static estimate");
+					}
+				}
 				ImGui::Text("Mobility Reason: %s",
 					MobilityReasonName(state.mobility.lastTransitionReason));
 				ImGui::Text("Motion Data: %s",

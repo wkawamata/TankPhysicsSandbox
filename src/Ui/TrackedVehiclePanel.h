@@ -24,6 +24,7 @@ namespace Ui
 {
     struct TrackedVehiclePanelContext
     {
+        bool* showContactLoads = nullptr;
         Tank::App::RollingSpeedOptimizationSession* rollingOptimizer = nullptr;
         Tank::App::TankSettingsUndo* settingsUndo = nullptr;
         const Tank::Physics::TrackedVehicleTestState* state = nullptr;
