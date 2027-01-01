@@ -1042,32 +1042,9 @@ bool TrackedVehicleScenePresenter::UpdateScene(
         0.1f);
     m_trackShoeLastTimeSeconds = state.timeSeconds;
 
-    const XMVECTOR bodyRotation = XMVectorSet(
-        state.bodyRotation.x,
-        state.bodyRotation.y,
-        state.bodyRotation.z,
-        state.bodyRotation.w);
-    const XMVECTOR bodyForward =
-        XMVector3Rotate(XMVectorSet(0.0f, 0.0f, 1.0f, 0.0f), bodyRotation);
-    const XMVECTOR bodyUp =
-        XMVector3Rotate(XMVectorSet(0.0f, 1.0f, 0.0f, 0.0f), bodyRotation);
-    const XMVECTOR linearVelocity = XMVectorSet(
-        state.linearVelocity.x,
-        state.linearVelocity.y,
-        state.linearVelocity.z,
-        0.0f);
-    const XMVECTOR angularVelocity = XMVectorSet(
-        state.angularVelocity.x,
-        state.angularVelocity.y,
-        state.angularVelocity.z,
-        0.0f);
-    const float forwardSpeed =
-        XMVectorGetX(XMVector3Dot(linearVelocity, bodyForward));
-    const float yawSpeed =
-        XMVectorGetX(XMVector3Dot(angularVelocity, bodyUp));
     const std::array<float, Tank::Physics::kTankTrackCount> trackSpeeds = {
-        forwardSpeed + yawSpeed * halfTrackSpacing,
-        forwardSpeed - yawSpeed * halfTrackSpacing };
+        state.leftTrackAngularVelocityRadians * tankSettings.endWheelRadiusM,
+        state.rightTrackAngularVelocityRadians * tankSettings.endWheelRadiusM };
     for (int track = 0; track < Tank::Physics::kTankTrackCount; ++track)
     {
         m_trackShoeDistances[static_cast<size_t>(track)] -=
