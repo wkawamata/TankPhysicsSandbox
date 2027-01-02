@@ -136,13 +136,118 @@ int RunTests()
     Check(Read(path) == fileBeforePlayable, "Playable Undo/Redo does not overwrite disk");
     Check(map.Save(error) && reopened.Open(folder.path, error) && !reopened.Document().playable,
         "Saved playable flag survives reopening");
+    history.Clear();
+    change([](auto& state) {
+        WideWaterArea pond;
+        pond.id = "pond";
+        pond.shape = WideWaterShape::Ellipse;
+        state.wideWater.push_back(pond);
+        state.defaultWideWater = pond.id;
+    }, 0);
+    change([](auto& state) {
+        state.wideWater.front().id = "renamed-pond";
+        state.wideWater.front().surfaceY = 1.25f;
+        state.defaultWideWater = "renamed-pond";
+    }, 0);
+    history.Undo();
+    Check(map.Document().defaultWideWater == "pond" && map.Document().wideWater.front().surfaceY == 0.0f,
+        "Undo restores wide water settings and the default ID together");
+    history.Redo();
+    Check(map.Document().defaultWideWater == "renamed-pond" &&
+        map.Document().wideWater.front().surfaceY == 1.25f, "Redo restores the edited default pond");
+    Check(map.Save(error) && reopened.Open(folder.path, error) &&
+        reopened.Document().wideWater == map.Document().wideWater &&
+        reopened.Document().defaultWideWater == map.Document().defaultWideWater, "Wide water survives saving");
     std::cout << "Map undo history tests passed\n";
     return 0;
 }
 
-int main()
+void TestWideRiverEditing(const std::filesystem::path& source)
 {
-    try { return RunTests(); }
+    using namespace Tank::Map;
+    TestFolder folder;
+    std::filesystem::copy_file(source, folder.path / "Manifest.json");
+    MapFolder map;
+    std::string error;
+    Check(map.Open(folder.path, error), "Open the shipped Wide River map");
+    const auto original = map.Document();
+    Check(original.terrain.has_value() && original.defaultWideWater == "river" &&
+        original.wideWater.size() == 1, "Wide River exposes editable terrain and river settings");
+
+    auto riverbed = original;
+    const TerrainStrokePoint stroke[] = {std::array{0.0f, -8.0f}, std::array{0.0f, 8.0f}};
+    Check(SculptTerrainStroke(*riverbed.terrain, stroke, 6.0f, -0.5f), "Sculpt Wide River riverbed");
+    auto river = riverbed;
+    river.wideWater.front().flowZ = 0.4f;
+    river.wideWater.front().surfaceY = 0.9f;
+
+    Tank::App::UndoHistory history;
+    Tank::App::ManifestUndoEdit edit;
+    const auto apply = [&](const Manifest& state)
+    {
+        Check(map.SetManifest(state, error), "Apply the Wide River edit");
+    };
+    apply(riverbed);
+    edit.Update(original, riverbed, 0, history, apply, "Lower riverbed");
+    apply(river);
+    edit.Update(riverbed, river, 0, history, apply, "Change water settings");
+    history.Undo();
+    Check(map.Document().wideWater == original.wideWater && map.Document().terrain == riverbed.terrain,
+        "Undo only the Wide River water edit");
+    history.Undo();
+    Check(!map.IsDirty() && map.Document().terrain == original.terrain, "Undo the riverbed edit");
+    history.Redo();
+    history.Redo();
+    Check(map.IsDirty() && map.Save(error), "Save edited Wide River");
+
+    MapFolder reopened;
+    Check(reopened.Open(folder.path, error) && reopened.Document().terrain == river.terrain &&
+        reopened.Document().wideWater == river.wideWater && reopened.Document().defaultWideWater == "river",
+        "Reopen Wide River with both edits and its default water intact");
+}
+
+void TestCurvedRiverEditing(const std::filesystem::path& source)
+{
+    using namespace Tank::Map;
+    TestFolder folder;
+    std::filesystem::copy_file(source, folder.path / "Manifest.json");
+    MapFolder map;
+    std::string error;
+    Check(map.Open(folder.path, error), "Open Curved River for editing");
+    const auto before = map.Document();
+    auto after = before;
+    auto& river = after.wideWater.front();
+    Check(river.shape == WideWaterShape::RiverSpline && river.controlPoints.size() >= 3,
+        "Curved River includes editable control points");
+    river.controlPoints[1].centerXZ[0] += 2.0f;
+    river.controlPoints[1].halfWidth += 0.5f;
+    river.flowZ = -river.flowZ;
+    Tank::App::UndoHistory history;
+    Tank::App::ManifestUndoEdit edit;
+    const auto apply = [&](const Manifest& state)
+    {
+        Check(map.SetManifest(state, error), "Apply Curved River snapshot");
+    };
+    apply(after);
+    edit.Update(before, after, 0, history, apply, "Edit wide water");
+    history.Undo();
+    Check(!map.IsDirty() && map.Document().wideWater == before.wideWater,
+        "Undo restores position, width, and flow together");
+    history.Redo();
+    Check(map.IsDirty() && map.Save(error), "Save the edited curve");
+    MapFolder reopened;
+    Check(reopened.Open(folder.path, error) && reopened.Document().wideWater == after.wideWater &&
+        reopened.Document().defaultWideWater == before.defaultWideWater, "Save and reopen edited Curved River");
+}
+
+int wmain(int argc, wchar_t** argv)
+{
+    try
+    {
+        if (argc > 1) TestWideRiverEditing(argv[1]);
+        if (argc > 2) TestCurvedRiverEditing(argv[2]);
+        return RunTests();
+    }
     catch (const std::exception& exception)
     {
         std::cerr << exception.what() << '\n';

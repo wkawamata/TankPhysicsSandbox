@@ -18,6 +18,7 @@
 #include "GateMotion.h"
 
 #include <array>
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -155,6 +156,8 @@ namespace Tank::Physics
         bool rollChainAvailable = false;
     };
 
+    class PhysicsWorld;
+
     class TrackedVehicleTest
     {
     public:
@@ -194,8 +197,16 @@ namespace Tank::Physics
         bool ConfigureEnemyAttacks(const std::vector<EnemyAttackType>& types);
         bool ApplyConfiguredRecoil();
         bool ApplyRecoilImpulse(float impulseNewtonSeconds);
-        TrackedVehicleTestState Step(float deltaTimeSeconds);
+        using WorldStep = std::function<bool(PhysicsWorld&, std::uint32_t, float)>;
+        TrackedVehicleTestState Step(float deltaTimeSeconds, const WorldStep& worldStep = {});
         const TrackedVehicleTestState& State() const { return m_state; }
+        struct HullContact
+        {
+            Vec3 position;
+            Vec3 normal;
+            float estimatedSupportNewtons = 0.0f;
+        };
+        std::vector<HullContact> QueryHullContacts(float stepSeconds);
         const TankInput& Input() const;
         const TrackedDriverInput& DriverInput() const;
         const TankSettings& Settings() const;

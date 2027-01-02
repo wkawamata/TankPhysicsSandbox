@@ -40,6 +40,43 @@ namespace Tank::Map
             return result;
         }
 
+        void RequireValidTerrain(const TerrainPatch& terrain)
+        {
+            Require(std::isfinite(terrain.spacing) && terrain.spacing >= 0.05f && terrain.spacing <= 100.0f,
+                "Terrain spacing must be in [0.05, 100] meters");
+            const auto validCoordinate = [](float value) { return std::abs(value) <= 100000.0f; };
+            Require(std::all_of(terrain.origin.begin(), terrain.origin.end(), validCoordinate) &&
+                std::all_of(terrain.heights.begin(), terrain.heights.end(), validCoordinate),
+                "Terrain coordinates and heights must be finite and within 100000 meters");
+        }
+
+        void RequireValidWideWater(const Manifest& manifest)
+        {
+            std::set<std::string> ids;
+            for (const auto& area : manifest.wideWater)
+            {
+                Require(!area.id.empty() && ids.insert(area.id).second, "Wide water IDs must be nonempty and unique");
+                Require(std::isfinite(area.surfaceY) && std::isfinite(area.flowZ),
+                    "Wide water level and flow must be finite");
+                if (area.shape == WideWaterShape::RiverSpline)
+                {
+                    Require(SampleRiverSpline(area.controlPoints).has_value(),
+                        "River spline requires 2 to 32 valid control points and a sampleable centerline");
+                    continue;
+                }
+                Require(area.shape == WideWaterShape::Rectangle || area.shape == WideWaterShape::Ellipse,
+                    "Unknown wide water shape");
+                Require(area.controlPoints.empty(), "Only a riverSpline may have control points");
+                for (unsigned axis = 0; axis < 2; ++axis)
+                    Require(std::isfinite(area.centerXZ[axis]) && area.halfSizeXZ[axis] > 0 &&
+                        std::isfinite(area.centerXZ[axis] + area.halfSizeXZ[axis]) &&
+                        std::isfinite(area.centerXZ[axis] - area.halfSizeXZ[axis]),
+                        "Wide water requires a finite center and positive half size");
+            }
+            Require(manifest.defaultWideWater.empty() || ids.contains(manifest.defaultWideWater),
+                "defaultWideWater must name an existing wideWater entry");
+        }
+
         std::array<float, 3> ReadScale(const Json& value)
         {
             std::array<float, 3> result{};
@@ -157,6 +194,78 @@ namespace Tank::Map
                 Require(playable->is_boolean(), "playable must be a boolean");
                 loaded.playable = playable->get<bool>();
             }
+            if (const auto terrain = json.find("terrain"); terrain != json.end())
+            {
+                TerrainPatch patch;
+                patch.origin = terrain->at("origin").get<decltype(patch.origin)>();
+                patch.spacing = terrain->at("spacing").get<float>();
+                const auto& heights = terrain->at("heights");
+                Require(heights.is_array() && heights.size() == patch.heights.size(),
+                    "Terrain must contain 33 x 33 height samples");
+                patch.heights = heights.get<decltype(patch.heights)>();
+                RequireValidTerrain(patch);
+                loaded.terrain = patch;
+            }
+            if (const auto water = json.find("water"); water != json.end())
+            {
+                WaterArea area;
+                area.origin = water->at("origin").get<decltype(area.origin)>();
+                const auto counts = water->at("cells").get<std::array<int, 3>>();
+                area.spacing = water->at("spacing").get<float>();
+                area.surfaceY = water->at("surfaceY").get<float>();
+                Require(std::all_of(counts.begin(), counts.end(),
+                    [](int n) { return n >= 4 && n <= 64; }), "Water cell counts must be in [4,64]");
+                for (unsigned i = 0; i < 3; ++i)
+                    area.cells[i] = static_cast<unsigned>(counts[i]);
+                Require(std::all_of(area.origin.begin(), area.origin.end(),
+                    [](float n) { return std::isfinite(n); }) &&
+                    area.spacing >= 0.005f && area.spacing <= 0.25f &&
+                    area.surfaceY > area.origin[1] && area.surfaceY < area.origin[1] + area.cells[1] * area.spacing,
+                    "Water level and spacing must fit the water grid");
+                loaded.water = area;
+            }
+            if (const auto list = json.find("wideWater"); list != json.end())
+            {
+                Require(list->is_array(), "wideWater must be an array");
+                for (const auto& entry : *list)
+                {
+                    WideWaterArea area;
+                    area.id = entry.at("id").get<std::string>();
+                    const auto shape = entry.at("shape").get<std::string>();
+                    if (shape == "riverSpline")
+                    {
+                        area.shape = WideWaterShape::RiverSpline;
+                        const auto& points = entry.at("controlPoints");
+                        Require(points.is_array() && points.size() >= 2 && points.size() <= MaxRiverControlPoints,
+                            "River spline controlPoints must be an array of 2 to 32 points");
+                        for (const auto& point : points)
+                        {
+                            const auto& center = point.at("centerXZ");
+                            const auto& width = point.at("halfWidth");
+                            Require(center.is_array() && center.size() == 2 &&
+                                center[0].is_number() && center[1].is_number() && width.is_number(),
+                                "River spline point requires numeric centerXZ and halfWidth");
+                            area.controlPoints.push_back({center.get<std::array<float, 2>>(), width.get<float>()});
+                        }
+                    }
+                    else
+                    {
+                        Require(shape == "rectangle" || shape == "ellipse", "Unknown wide water shape");
+                        Require(!entry.contains("controlPoints"), "Only a riverSpline may have control points");
+                        area.shape = shape == "ellipse" ? WideWaterShape::Ellipse : WideWaterShape::Rectangle;
+                        for (const auto* field : {"centerXZ", "halfSizeXZ"})
+                            Require(entry.at(field).is_array() && entry.at(field).size() == 2,
+                                std::string(field) + " must contain XZ");
+                        area.centerXZ = entry.at("centerXZ").get<decltype(area.centerXZ)>();
+                        area.halfSizeXZ = entry.at("halfSizeXZ").get<decltype(area.halfSizeXZ)>();
+                    }
+                    area.surfaceY = entry.at("surfaceY").get<float>();
+                    area.flowZ = entry.value("flowZ", 0.0f);
+                    loaded.wideWater.push_back(std::move(area));
+                }
+            }
+            loaded.defaultWideWater = json.value("defaultWideWater", std::string{});
+            RequireValidWideWater(loaded);
             loaded.playerSpawn = ReadTransform(json.at("playerSpawn"));
             loaded.playerSpawnParentId = json.at("playerSpawn").value("parentId", std::string("root"));
             std::set<std::string> ids;
@@ -346,6 +455,43 @@ namespace Tank::Map
                 { "startPoints", Json::array() },
                 { "nodeInfo", Json::object() }
             };
+            if (manifest.terrain)
+            {
+                const auto& patch = *manifest.terrain;
+                RequireValidTerrain(patch);
+                json["terrain"] = {{"origin", patch.origin}, {"spacing", patch.spacing}, {"heights", patch.heights}};
+            }
+            if (manifest.water)
+            {
+                const auto& area = *manifest.water;
+                json["water"] = {{"origin", area.origin}, {"cells", area.cells},
+                                 {"spacing", area.spacing}, {"surfaceY", area.surfaceY}};
+            }
+            RequireValidWideWater(manifest);
+            if (!manifest.wideWater.empty())
+            {
+                auto& list = json["wideWater"] = Json::array();
+                for (const auto& area : manifest.wideWater)
+                {
+                    Json entry = {{"id", area.id}, {"surfaceY", area.surfaceY}, {"flowZ", area.flowZ}};
+                    if (area.shape == WideWaterShape::RiverSpline)
+                    {
+                        entry["shape"] = "riverSpline";
+                        auto& points = entry["controlPoints"] = Json::array();
+                        for (const auto& point : area.controlPoints)
+                            points.push_back({{"centerXZ", point.centerXZ}, {"halfWidth", point.halfWidth}});
+                    }
+                    else
+                    {
+                        entry["shape"] = area.shape == WideWaterShape::Ellipse ? "ellipse" : "rectangle";
+                        entry["centerXZ"] = area.centerXZ;
+                        entry["halfSizeXZ"] = area.halfSizeXZ;
+                    }
+                    list.push_back(std::move(entry));
+                }
+            }
+            if (!manifest.defaultWideWater.empty())
+                json["defaultWideWater"] = manifest.defaultWideWater;
             if (!manifest.name.empty())
             {
                 Require(IsValidMapName(manifest.name, error), error);

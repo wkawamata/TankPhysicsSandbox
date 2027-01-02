@@ -4,3 +4,6 @@
 [submodule "External/JoltPhysics"]
 	path = External/JoltPhysics
 	url = https://github.com/jrouwe/JoltPhysics.git
+[submodule "External/RtFluidSurvey"]
+	path = External/RtFluidSurvey
+	url = https://github.com/wkawamata/RtFluidSurvey.git

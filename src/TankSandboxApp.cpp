@@ -169,12 +169,88 @@ void TankSandboxApp::ParseCommandLineArgs(WCHAR* argv[], int argc)
             {
                 m_autoSceneMode = AppMode::PhysicsBoxDrop;
             }
+#ifdef TANK_ENABLE_FLUID
+            else if (scene == L"water-test")
+            {
+                m_autoSceneMode = AppMode::WaterTest;
+            }
+#endif
             else if (scene == L"tracked-vehicle")
             {
                 m_autoSceneMode = AppMode::PhysicsTrackedVehicle;
             }
             i++;
         }
+#ifdef TANK_ENABLE_FLUID
+        else if (arg == L"--water-play")
+            m_waterAutoPlay = true;
+        else if (arg == L"--stage-water-crossing")
+            m_stageWaterCrossing = true;
+        else if (arg == L"--stage-water-profile" || arg == L"--stage-water-profile-dry")
+        {
+            m_stageWaterProfile = true;
+            m_stageWaterProfileDry = arg == L"--stage-water-profile-dry";
+            m_stageWaterCrossing = true;
+        }
+        else if (arg == L"--stage-wide-river" || arg == L"--stage-wide-pond")
+            m_wideWaterDemo = arg == L"--stage-wide-river" ? WideWaterDemo::River : WideWaterDemo::Pond;
+        else if (arg == L"--stage-wide-hybrid")
+            m_wideWaterDemo = WideWaterDemo::Hybrid;
+        else if (arg == L"--stage-wide-boundary" || arg == L"--stage-wide-adaptive")
+        {
+            m_wideWaterDemo = WideWaterDemo::Hybrid;
+            m_widePicInlet = true;
+            m_adaptivePic = arg == L"--stage-wide-adaptive";
+        }
+        else if (arg == L"--stage-wide-feedback")
+        {
+            m_wideWaterDemo = WideWaterDemo::Hybrid;
+            m_widePicInlet = true;
+            m_widePicOutlet = true;
+        }
+        else if (arg == L"--wide-water")
+        {
+            if (i + 1 >= argc) throw std::invalid_argument("--wide-water requires a surface ID");
+            const auto utf8 = std::filesystem::path(argv[++i]).u8string();
+            m_requestedWideWater.assign(utf8.begin(), utf8.end());
+            if (m_requestedWideWater.empty()) throw std::invalid_argument("--wide-water requires a surface ID");
+        }
+        else if (arg == L"--no-wide-waves")
+            m_wideWavesEnabled = false;
+        else if (arg == L"--no-stage-foam")
+            m_stageFoam = false;
+        else if (arg == L"--no-stage-splash")
+            m_stageSplash = false;
+        else if (arg == L"--water-bed-debug" || arg == L"--water-depth-debug")
+        {
+            m_waterBedDisplay.mode = arg == L"--water-bed-debug" ? 1 : 2;
+            m_waterBedDisplay.bounds = true;
+        }
+        else if (arg == L"--water-reaction-debug")
+            m_waterPressureReaction = true;
+        else if (arg == L"--water-wall-velocity-debug")
+            m_waterBoundaryVelocity = true;
+        else if (arg == L"--water-pressure-debug")
+            m_waterPressureDisplay.enabled = true;
+        else if (arg == L"--water-validate")
+            m_waterValidate = true;
+        else if (arg == L"--water-run" && i + 1 < argc)
+        {
+            const std::wstring preset(argv[++i]);
+            using Run = Tank::App::WaterTestMode::Run;
+            if (preset == L"straight") m_waterRun = Run::Straight;
+            else if (preset == L"turn") m_waterRun = Run::Turn;
+            else if (preset == L"fast") m_waterRun = Run::Fast;
+            else throw std::invalid_argument("--water-run requires straight, turn, or fast.");
+        }
+        else if (arg == L"--water-depth" && i + 1 < argc)
+        {
+            const std::wstring value(argv[++i]);
+            if (value.size() != 1 || value[0] < L'0' || value[0] > L'3')
+                throw std::invalid_argument("--water-depth requires a preset number from 0 to 3.");
+            m_waterDepthPreset = value[0] - L'0';
+        }
+#endif
         else if (arg == L"--capture-after-frames" && i + 1 < argc)
         {
             m_autoCaptureFrameCount = _wtoi64(argv[i + 1]);
@@ -475,6 +551,7 @@ void TankSandboxApp::OnInit()
     };
 
     m_trackedVehiclePanelCtx.state = &m_trackedVehicleMode.Test().State();
+    m_trackedVehiclePanelCtx.showContactLoads = &m_trackedVehicleMode.ShowContactLoads();
     m_trackedVehiclePanelCtx.activeMapName = &m_trackedVehicleMode.ActiveMapName();
     m_trackedVehiclePanelCtx.physicsDebugOverlay = &m_trackedVehicleMode.PhysicsDebugOverlay();
     m_trackedVehiclePanelCtx.cameraWindowVisible = &m_cameraWindowVisible;
@@ -677,6 +754,13 @@ void TankSandboxApp::OnInit()
         case AppMode::PhysicsBoxDrop:
             EnterBoxDropMode();
             break;
+#ifdef TANK_ENABLE_FLUID
+        case AppMode::WaterTest:
+            EnterWaterTest();
+            if (m_appMode != AppMode::WaterTest)
+                throw std::runtime_error(m_waterTestMode.Status());
+            break;
+#endif
         case AppMode::PhysicsTrackedVehicle:
             EnterTrackedVehicleMode();
             if (m_logFile)
@@ -831,6 +915,13 @@ void TankSandboxApp::OnDestroy()
 {
     SaveUiLayoutSettings();
     Tank::Diagnostics::SetLogSink(nullptr);
+#ifdef TANK_ENABLE_FLUID
+    if (m_appMode == AppMode::WaterTest)
+        m_waterTestMode.Exit(m_sceneRenderer);
+#endif
+#ifdef TANK_ENABLE_FLUID
+    m_trackedVehicleMode.StopStageWater(m_sceneRenderer);
+#endif
     m_sceneRenderer.Shutdown();
     if (m_logFile)
     {
@@ -908,9 +999,17 @@ void TankSandboxApp::OnKeyDown(UINT8 key)
         }
         if (m_appMode != AppMode::TopMenu)
         {
+#ifdef TANK_ENABLE_FLUID
+            if (m_appMode == AppMode::WaterTest)
+                m_waterTestMode.Exit(m_sceneRenderer);
+#endif
             m_appMode = AppMode::TopMenu;
             m_boxDropMode.Exit();
             m_trackedVehicleMode.Exit(m_sceneRenderer);
+#ifdef TANK_ENABLE_FLUID
+            m_wideSurface.reset();
+            m_sceneRenderer.EngineForDebugTools().SetWideWater(std::nullopt);
+#endif
             m_sceneRenderer.SetScene(Engine::Scene{});
         }
         else
@@ -1180,6 +1279,14 @@ void TankSandboxApp::OnIdle()
         timing.Phase(CpuPhase::Simulation) = ElapsedMs(modeStart);
         m_captureSimulationSeconds += 1.0 / 60.0;
     }
+#ifdef TANK_ENABLE_FLUID
+    else if (advanceSimulation && m_appMode == AppMode::WaterTest)
+    {
+        if (m_waterTestMode.Update(m_sceneRenderer))
+            m_captureSimulationSeconds += 1.0 / 60.0;
+        timing.Phase(CpuPhase::Simulation) = ElapsedMs(modeStart);
+    }
+#endif
     else if (advanceSimulation && m_appMode == AppMode::PhysicsTrackedVehicle)
     {
         m_gamepad.Poll();
@@ -1256,6 +1363,14 @@ void TankSandboxApp::OnIdle()
             m_rollCaptureEnabled ? false : m_brake,
             m_assaultFire || m_debugAssaultFire,
             m_mortar);
+#ifdef TANK_ENABLE_FLUID
+        if (m_stageWaterCrossing && (m_trackedVehicleMode.HasStageWater() || m_stageWaterProfileDry))
+        {
+            Tank::Physics::TankInput input;
+            input.throttle = 0.65f;
+            m_trackedVehicleMode.Test().SetInput(input);
+        }
+#endif
         const int previousStep = m_trackedVehicleMode.TestState().stepIndex;
         timing.Phase(CpuPhase::Input) += ElapsedMs(modeStart);
         const auto stepStart = PerformanceClock::now();
@@ -1267,6 +1382,10 @@ void TankSandboxApp::OnIdle()
         if (m_trackedVehicleMode.TestState().stepIndex != previousStep)
         {
             m_captureSimulationSeconds += 1.0 / 60.0;
+#ifdef TANK_ENABLE_FLUID
+            if (m_wideSurface)
+                UpdateWideWater();
+#endif
         }
         if (m_rollCaptureEnabled)
         {
@@ -1324,6 +1443,18 @@ void TankSandboxApp::OnIdle()
     const auto captureStart = PerformanceClock::now();
     UpdateCaptureSession();
     timing.Phase(CpuPhase::Capture) = ElapsedMs(captureStart);
+#ifdef TANK_ENABLE_FLUID
+    if (m_trackedVehicleMode.HasStageWater())
+    {
+        m_sceneRenderer.EngineForDebugTools().SetWaterEffects(m_stageFoam, m_stageSplash);
+        m_trackedVehicleMode.SetWaterPressureDebug(m_sceneRenderer, m_waterPressureDisplay.enabled,
+            m_waterPressureDisplay.layer);
+        m_trackedVehicleMode.SetWaterBedDebug(m_sceneRenderer,
+            static_cast<Tank::App::StageWater::BedView>(m_waterBedDisplay.mode), m_waterBedDisplay.bounds);
+        m_trackedVehicleMode.SetWaterBoundaryVelocityDebug(m_sceneRenderer, m_waterBoundaryVelocity);
+        m_trackedVehicleMode.SetWaterPressureReactionDebug(m_sceneRenderer, m_waterPressureReaction);
+    }
+#endif
     const auto rendererStart = PerformanceClock::now();
 
     m_sceneRenderer.RunFrame(
@@ -1386,6 +1517,13 @@ void TankSandboxApp::OnIdle()
         m_autoFramesElapsed++;
         if (m_autoFramesElapsed >= m_autoCaptureFrameCount)
         {
+#ifdef TANK_ENABLE_FLUID
+            if (m_waterValidate && m_appMode == AppMode::WaterTest)
+                m_waterTestMode.Pause();
+            else if (m_waterValidate && m_appMode == AppMode::PhysicsTrackedVehicle &&
+                m_trackedVehicleMode.HasStageWater())
+                m_trackedVehicleMode.Paused() = true;
+#endif
             RequestScreenshot();
             m_autoCaptureFrameCount = 0;
         }
@@ -1394,7 +1532,20 @@ void TankSandboxApp::OnIdle()
     if (m_quitAfterCapture && m_autoCaptureFrameCount == 0 &&
         m_screenshotStatus.find("Saved: ") == 0)
     {
-        PostQuitMessage(0);
+#ifdef TANK_ENABLE_FLUID
+        if (m_waterValidate && m_appMode == AppMode::WaterTest)
+            PostQuitMessage(m_waterTestMode.WriteValidation(m_logFile) ? 0 : 1);
+        else if (m_waterValidate && m_appMode == AppMode::PhysicsTrackedVehicle)
+        {
+            const auto position = m_trackedVehicleMode.TestState().bodyPosition;
+            if (m_logFile)
+                std::fprintf(m_logFile, "[STAGE WATER] map=%s hull=(%.3f, %.3f, %.3f)\n",
+                    m_trackedVehicleMode.ActiveMapName().c_str(), position.x, position.y, position.z);
+            PostQuitMessage(m_trackedVehicleMode.ReportStageWater(m_logFile) ? 0 : 1);
+        }
+        else
+#endif
+            PostQuitMessage(0);
     }
     if (m_rollCaptureEnabled &&
         m_rollCaptureRequestedFrames == m_rollCaptureFrameCount &&
@@ -1414,6 +1565,75 @@ void TankSandboxApp::OnIdle()
         gpu.push_back({checkpoint.name, checkpoint.timeStamp});
     timing.gpu = Tank::App::ResolveGpuTiming(gpu);
     timing.FinishCpu(ElapsedMs(frameStart));
+#ifdef TANK_ENABLE_FLUID
+    if (m_stageWaterProfile && m_logFile && m_appMode == AppMode::PhysicsTrackedVehicle)
+    {
+        const auto& state = m_trackedVehicleMode.TestState();
+        if (state.stepIndex != m_stageWaterProfileStep)
+        {
+            m_stageWaterProfileStep = state.stepIndex;
+            if (m_stageWaterProfileAdapter && state.stepIndex % 15 == 0)
+            {
+                for (const auto group : {DXGI_MEMORY_SEGMENT_GROUP_LOCAL, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL})
+                {
+                    DXGI_QUERY_VIDEO_MEMORY_INFO memory{};
+                    if (SUCCEEDED(m_stageWaterProfileAdapter->QueryVideoMemoryInfo(0, group, &memory)))
+                        std::fprintf(m_logFile, "[WATER VRAM] %d,%s,%llu,%llu\n", state.stepIndex,
+                            group == DXGI_MEMORY_SEGMENT_GROUP_LOCAL ? "local" : "nonlocal",
+                            static_cast<unsigned long long>(memory.CurrentUsage),
+                            static_cast<unsigned long long>(memory.Budget));
+                }
+            }
+            const auto& water = m_trackedVehicleMode.Water();
+            const auto tick = water.LastTiming();
+            std::fprintf(m_logFile, "[WATER TICK] %d,%s,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f\n",
+                state.stepIndex, water.Active() ? water.LastPhase() : "dry", state.bodyPosition.x,
+                timing.intervalMs, timing.Phase(CpuPhase::Simulation), tick.gpuMs, tick.fenceMs, tick.joltMs);
+            if (m_waterPressureReaction)
+            {
+                if (const auto reaction = water.LastPressureReaction())
+                {
+                    const auto length = [](const DirectX::XMFLOAT3& v) { return std::hypot(v.x, v.y, v.z); };
+                    std::fprintf(m_logFile, "[PIC REACTION] %d,%.3f,%.3f,%.3f,%.3f,%.6f,%.3f,%.0f\n",
+                        state.stepIndex, length(reaction->rawForce), length(reaction->appliedForce),
+                        length(reaction->rawTorque), length(reaction->appliedTorque), reaction->appliedScale,
+                        reaction->maxAbsContactPressure, reaction->contactFaceSamples);
+                    if (const auto& cell = reaction->peakCell)
+                    {
+                        std::fprintf(m_logFile, "[PIC PEAK CELL] %d,%u,%u,%u,%u,%.3f,%.3f,%.5f,%.5f,%u,%u,%u\n",
+                            state.stepIndex, (*cell)[0], (*cell)[1], (*cell)[2], reaction->peakSubstep,
+                            reaction->peakSignedPressure, reaction->peakDiagonal, reaction->peakDivergenceBefore,
+                            reaction->peakDivergenceAfter, reaction->peakNeighborKinds,
+                            reaction->peakConnectivity / 4, reaction->peakConnectivity % 4);
+                    }
+                }
+            }
+        }
+        // Work-meter samples describe completed GPU frames and can arrive later than the host sample.
+        const auto uiFrame = m_sceneRenderer.GetUiFrameContext();
+        const auto& checkpoints = uiFrame.gpuCheckPoints;
+        if (timing.gpu.available && !checkpoints.empty() &&
+            checkpoints.front().frameId > m_stageWaterRendererFrame)
+        {
+            m_stageWaterRendererFrame = checkpoints.front().frameId;
+            float waterMs = 0;
+            float splashMs = 0;
+            float wideMs = 0;
+            for (const auto& pass : timing.gpu.passes)
+            {
+                if (pass.name == "Water splat and thickness" || pass.name == "Water depth filter" ||
+                    pass.name == "Water HDR composite")
+                    waterMs += pass.ms;
+                else if (pass.name == "Water splash")
+                    splashMs += pass.ms;
+                else if (pass.name == "Wide water")
+                    wideMs += pass.ms;
+            }
+            std::fprintf(m_logFile, "[WATER RENDER] %llu,%.4f,%.4f,%.4f,%.4f\n",
+                static_cast<unsigned long long>(m_stageWaterRendererFrame), timing.gpu.totalMs, waterMs, splashMs, wideMs);
+        }
+    }
+#endif
     m_performanceHistory.Add(std::move(timing));
 
 }
@@ -1645,6 +1865,9 @@ void TankSandboxApp::DumpPerformanceReport(const Tank::App::PerformanceSummary& 
     {
     case AppMode::TopMenu: context.mode = "Top Menu"; break;
     case AppMode::MapEditor: context.mode = "Map Editor"; break;
+#ifdef TANK_ENABLE_FLUID
+    case AppMode::WaterTest: context.mode = "Water Tank Test"; break;
+#endif
     case AppMode::PhysicsBoxDrop:
         context.mode = "Box Drop"; context.paused = m_boxDropMode.Paused() ? "yes" : "no"; break;
     case AppMode::PhysicsTrackedVehicle:
@@ -1720,6 +1943,14 @@ void TankSandboxApp::DumpPerformanceReport(const Tank::App::PerformanceSummary& 
 
 void TankSandboxApp::PrepareGameViewport()
 {
+#ifdef TANK_ENABLE_FLUID
+    if (m_stageWaterCrossing && m_appMode == AppMode::PhysicsTrackedVehicle &&
+        (m_trackedVehicleMode.HasStageWater() || m_stageWaterProfileDry))
+    {
+        m_sceneRenderer.SetSceneViewport(0, 0, 0, 0);
+        return;
+    }
+#endif
     if (m_appMode == AppMode::PhysicsTrackedVehicle && m_gameViewport.enabled)
     {
         const auto rect = Tank::App::ResolveGameViewport(m_gameViewport, m_windowInfo.width, m_windowInfo.height);
@@ -2123,6 +2354,28 @@ void TankSandboxApp::DrawToolUi()
                     !ImGuizmo::IsUsingAny() && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel) &&
                     ImGui::IsKeyPressed(ImGuiKey_F, false)) m_mapEditorMode.RequestFocusSelected();
             }
+            if (const auto water = m_mapEditorMode.ConsumeWideWaterFocusRequest())
+            {
+                auto& camera = m_mapEditorScenePresenter.GetScene().camera;
+                const auto before = Ui::CaptureEditorCamera(camera, m_debugCameraController);
+                const float radius = water->shape == Tank::Map::WideWaterShape::Ellipse
+                    ? std::max(water->halfSizeXZ[0], water->halfSizeXZ[1])
+                    : std::hypot(water->halfSizeXZ[0], water->halfSizeXZ[1]);
+                if (std::isfinite(radius))
+                {
+                    Tank::App::FocusEditorCamera(camera,
+                        {water->centerXZ[0], water->surfaceY, water->centerXZ[1]}, radius, m_windowInfo.aspectRatio);
+                    const auto after = Ui::CaptureEditorCamera(camera, m_debugCameraController);
+                    const auto restore = [this](const auto& value)
+                    {
+                        Ui::RestoreEditorCamera(value, m_mapEditorScenePresenter.GetScene().camera, m_debugCameraController);
+                        ApplyActiveCameraScene();
+                    };
+                    restore(after);
+                    m_mapEditorMode.ObserveViewEdit(before, after, 0, restore, "Focus wide water");
+                }
+            }
+            m_mapEditorMode.DrawWideWaterOutline(m_mapEditorScenePresenter.GetScene().camera);
             m_mapEditorMode.DrawPlacementGizmo(m_mapEditorScenePresenter.GetScene().camera,
                 m_windowInfo.aspectRatio);
             if (m_mapEditorMode.PlacementGizmoCapturesMouse())
@@ -2131,16 +2384,22 @@ void TankSandboxApp::DrawToolUi()
             {
                 const auto* viewport = ImGui::GetMainViewport();
                 return m_mapEditorScenePresenter.PickScreen(x, y, viewport->Size.x, viewport->Size.y);
+            }, [this](const Tank::Map::TerrainPatch& terrain, float x, float y)
+            {
+                const auto* viewport = ImGui::GetMainViewport();
+                return m_mapEditorScenePresenter.PickTerrainScreen(terrain, x, y, viewport->Size.x, viewport->Size.y);
             }, [this](float x0,float y0,float x1,float y1)
             {
                 const auto* viewport=ImGui::GetMainViewport();
                 return m_mapEditorScenePresenter.PickRectangle(x0,y0,x1,y1,viewport->Size.x,viewport->Size.y);
             });
+            m_mapEditorMode.DrawTerrainBrushOutline(m_mapEditorScenePresenter.GetScene().camera);
         }
         if (leaveMapEditor)
         {
             m_mapEditorMode.ConsumeClosedMapFolder();
             ReloadCustomMaps();
+            m_sceneRenderer.SetProceduralGridSettings({});
             m_mapEditorScenePresenter.Clear();
             m_sceneRenderer.SetScene(Engine::Scene{});
             m_appMode = AppMode::TopMenu;
@@ -2164,7 +2423,7 @@ void TankSandboxApp::DrawToolUi()
                     m_mapEditorMode.GridSpacingMeters(),
                     m_mapEditorMode.GridHalfCellCount(),
                     m_mapEditorMode.GridLineWidthMeters(),
-                    m_mapEditorMode.GridVisible() };
+                    m_mapEditorMode.GridVisible() && !m_mapEditorMode.UsesGpuGrid() };
                 const Tank::Rendering::MapEditorPreviewSettings preview = {
                     m_mapEditorMode.SelectedInstanceId(), m_mapEditorMode.HiddenInstanceIds(),
                     m_mapEditorMode.ShowVisualMeshes(), m_mapEditorMode.ShowHitMeshes(),
@@ -2189,6 +2448,13 @@ void TankSandboxApp::DrawToolUi()
                     m_sceneRenderer.ReloadSceneResources(scene);
                     m_sceneRenderer.SetDisplayInstanceCount(
                         static_cast<int>(scene.instances.size()));
+                    Engine::ProceduralGridDesc gpuGrid;
+                    gpuGrid.enabled = m_mapEditorMode.GridVisible() && m_mapEditorMode.UsesGpuGrid();
+                    gpuGrid.xzPlane = true;
+                    gpuGrid.origin[1] = 0.002f;
+                    gpuGrid.spacing = grid.spacingMeters;
+                    gpuGrid.halfExtent = static_cast<unsigned int>(grid.halfCellCount);
+                    m_sceneRenderer.SetProceduralGridSettings(gpuGrid);
                     const auto editorCamera = scene.camera;
                     ActivateOrbitCamera(scene, cameraPivot);
                     scene.camera = editorCamera;
@@ -2202,6 +2468,7 @@ void TankSandboxApp::DrawToolUi()
             }
             else
             {
+                m_sceneRenderer.SetProceduralGridSettings({});
                 m_mapEditorScenePresenter.Clear();
                 m_sceneRenderer.SetScene(Engine::Scene{});
                 m_sceneRenderer.SetDisplayInstanceCount(0);
@@ -2212,8 +2479,78 @@ void TankSandboxApp::DrawToolUi()
     case AppMode::PhysicsBoxDrop:
         m_boxDropMode.DrawUi(m_sceneRenderer, m_sceneRenderer.CpuFrameTimeMs());
         break;
+#ifdef TANK_ENABLE_FLUID
+    case AppMode::WaterTest:
+        m_waterTestMode.DrawUi(m_sceneRenderer);
+        break;
+#endif
     case AppMode::PhysicsTrackedVehicle:
         {
+#ifdef TANK_ENABLE_FLUID
+            if (m_trackedVehicleMode.HasStageWater())
+            {
+                const ImGuiViewport* viewport = ImGui::GetMainViewport();
+                ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x - 20.0f,
+                    viewport->WorkPos.y + 24.0f), ImGuiCond_Appearing, ImVec2(1.0f, 0.0f));
+                if (ImGui::Begin("Water Effects", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+                {
+                    ImGui::Checkbox("Foam", &m_stageFoam);
+                    ImGui::Checkbox("Splash", &m_stageSplash);
+                    const auto before = m_waterPressureDisplay;
+                    const bool toggled = ImGui::Checkbox("PIC Pressure", &m_waterPressureDisplay.enabled);
+                    if (m_waterPressureDisplay.enabled)
+                    {
+                        const int maxLayer = m_trackedVehicleMode.Water().PressureLayerCount() - 1;
+                        int layer = std::clamp(m_waterPressureDisplay.layer, -1, maxLayer);
+                        if (ImGui::SliderInt("Pressure Y layer", &layer, -1, maxLayer,
+                            layer < 0 ? "All" : "%d"))
+                            m_waterPressureDisplay.layer = layer;
+                        ImGui::TextUnformatted("Blue: negative  |  Gray: zero  |  Orange: positive");
+                    }
+                    m_trackedVehicleMode.SettingsUndo().ObserveExternal(before, m_waterPressureDisplay,
+                        toggled ? 0 : ImGui::GetActiveID(),
+                        [this](const auto& state) { m_waterPressureDisplay = state; }, "PIC pressure display");
+                    const auto bedBefore = m_waterBedDisplay;
+                    ImGui::Combo("PIC bed", &m_waterBedDisplay.mode, "Off\0Elevation\0Water depth\0");
+                    ImGui::Checkbox("PIC grid bounds", &m_waterBedDisplay.bounds);
+                    if (m_waterBedDisplay.mode == 1)
+                        ImGui::TextUnformatted("Blue: low bed  |  Orange: high bed");
+                    else if (m_waterBedDisplay.mode == 2)
+                        ImGui::TextUnformatted("Tan: dry  |  Cyan: shallow  |  Blue: deep");
+                    m_trackedVehicleMode.SettingsUndo().ObserveExternal(bedBefore, m_waterBedDisplay, 0,
+                        [this](const auto& state) { m_waterBedDisplay = state; }, "PIC bed display");
+                    const bool boundaryBefore = m_waterBoundaryVelocity;
+                    if (ImGui::Checkbox("PIC hull push velocity", &m_waterBoundaryVelocity))
+                        m_trackedVehicleMode.SettingsUndo().ObserveExternal(boundaryBefore, m_waterBoundaryVelocity, 0,
+                            [this](bool value) { m_waterBoundaryVelocity = value; }, "PIC hull push velocity");
+
+                    const bool reactionBefore = m_waterPressureReaction;
+                    if (ImGui::Checkbox("PIC pressure reaction", &m_waterPressureReaction))
+                        m_trackedVehicleMode.SettingsUndo().ObserveExternal(reactionBefore, m_waterPressureReaction, 0,
+                            [this](bool value) { m_waterPressureReaction = value; }, "PIC pressure reaction");
+                    if (m_waterPressureReaction)
+                    {
+                        if (const auto reaction = m_trackedVehicleMode.Water().LastPressureReaction())
+                        {
+                            ImGui::Text("Applied scale: %.1f%%", 100.0f * reaction->appliedScale);
+                            ImGui::Text("Force XYZ (N)       Raw / Applied");
+                            ImGui::Text("Raw      %+8.0f %+8.0f %+8.0f",
+                                reaction->rawForce.x, reaction->rawForce.y, reaction->rawForce.z);
+                            ImGui::Text("Applied  %+8.0f %+8.0f %+8.0f",
+                                reaction->appliedForce.x, reaction->appliedForce.y, reaction->appliedForce.z);
+                            ImGui::TextUnformatted("Torque XYZ (N m) at center of mass");
+                            ImGui::Text("Raw      %+8.0f %+8.0f %+8.0f",
+                                reaction->rawTorque.x, reaction->rawTorque.y, reaction->rawTorque.z);
+                            ImGui::Text("Applied  %+8.0f %+8.0f %+8.0f",
+                                reaction->appliedTorque.x, reaction->appliedTorque.y, reaction->appliedTorque.z);
+                            ImGui::TextUnformatted("Force arrows: pink raw, cyan applied");
+                        }
+                        else ImGui::TextUnformatted("No coupled hull sample");
+                    }
+                }
+                ImGui::End();
+            }
+#endif
             const Tank::Input::GamepadState& gp = m_gamepad.State();
             m_trackedVehiclePanelCtx.gamepadState = gp;
             m_trackedVehiclePanelCtx.inputDeviceProfile =
@@ -2303,6 +2640,12 @@ void TankSandboxApp::DrawTopMenuUi()
     {
         EnterBoxDropMode();
     }
+#ifdef TANK_ENABLE_FLUID
+    if (ImGui::Button("Water Tank Test"))
+        EnterWaterTest();
+    if (m_appMode == AppMode::TopMenu && !m_waterTestMode.Status().empty())
+        ImGui::TextUnformatted(m_waterTestMode.Status().c_str());
+#endif
     ImGui::SeparatorText("Tracked Vehicle Map");
     for (const Tank::Physics::MapDefinition& map :
          Tank::Physics::GetMapDefinitions())
@@ -2504,8 +2847,279 @@ void TankSandboxApp::EnterBoxDropMode()
     m_appMode = AppMode::PhysicsBoxDrop;
 }
 
+#ifdef TANK_ENABLE_FLUID
+void TankSandboxApp::EnterWaterTest()
+{
+    if (!m_waterTestMode.Enter(m_sceneRenderer, m_graphicsDevice, m_waterDepthPreset, m_waterRun))
+        return;
+    ActivateOrbitCamera(m_waterTestMode.Scene(), {0, 0.68f, 0});
+    m_appMode = AppMode::WaterTest;
+    if (m_waterAutoPlay)
+        m_waterTestMode.Play();
+}
+#endif
+
+#ifdef TANK_ENABLE_FLUID
+void TankSandboxApp::UpdateWideWater()
+{
+    auto& surface = *m_wideSurface;
+    const auto& state = m_trackedVehicleMode.TestState();
+    if (state.timeSeconds < surface.time)
+    {
+        surface.waves = {};
+        surface.outletWave = false;
+        m_outletWaveSent = m_outletWaveReached = false;
+        m_wideLastContact = -1.0f;
+        m_widePassedPicBounds = false;
+    }
+    surface.time = state.timeSeconds;
+    const auto* manifest = m_trackedVehicleMode.ManifestMap();
+    const auto* patch = manifest && manifest->water ? &*manifest->water : nullptr;
+    const float patchMinZ = patch ? patch->origin[2] : 0.0f;
+    const float patchMaxZ = patch ? patchMinZ + patch->spacing * patch->cells[2] : 0.0f;
+    const float patchCenterX = patch ? patch->origin[0] + 0.5f * patch->spacing * patch->cells[0] : 0.0f;
+    for (unsigned i = 0; i < surface.waves.size(); ++i)
+        if (surface.waves[i].amplitude > 0)
+            surface.waves[i].age = surface.time - m_wideWaveStart[i];
+
+    if (m_wideWavesEnabled)
+    {
+        float sourceX = 0;
+        float sourceZ = 0;
+        unsigned contacts = 0;
+        for (int i = 0; i < state.wheelCount; ++i)
+        {
+            const auto& wheel = state.wheels[i];
+            if (!wheel.hasContact || wheel.contactPosition.y > surface.level - 0.045f)
+                continue;
+            const float x = (wheel.contactPosition.x - surface.center[0]) / surface.halfSize[0];
+            const float z = (wheel.contactPosition.z - surface.center[1]) / surface.halfSize[1];
+            const auto river = Tank::Map::LocateOnRiver(m_wideRiverSamples,
+                {wheel.contactPosition.x, wheel.contactPosition.z});
+            if (river ? river->IsInside() :
+                (surface.ellipse ? x * x + z * z < 1 : std::abs(x) < 1 && std::abs(z) < 1))
+            {
+                sourceX += wheel.contactPosition.x;
+                sourceZ += wheel.contactPosition.z;
+                ++contacts;
+            }
+        }
+        const bool wet = contacts > 0;
+        if (wet)
+        {
+            sourceX /= contacts;
+            sourceZ /= contacts;
+        }
+        const float speed = std::hypot(state.linearVelocity.x, state.linearVelocity.z);
+        const auto emit = [&](unsigned slot)
+        {
+            surface.waves[slot] = {{sourceX, sourceZ}, 0.0f, std::clamp(speed * 0.034f, 0.05f, 0.22f)};
+            m_wideWaveStart[slot] = surface.time;
+            if (m_logFile)
+                std::fprintf(m_logFile, "[WIDE WAVE] source=%u step=%d x=%.3f z=%.3f amplitude=%.3f\n",
+                    slot, state.stepIndex, sourceX, sourceZ, surface.waves[slot].amplitude);
+        };
+        if (wet && (m_wideLastContact < 0 || surface.time - m_wideLastContact > 0.5f))
+        {
+            if (!surface.outletWave)
+                surface.waves[1] = {};
+            m_widePassedPicBounds = false;
+            emit(0);
+        }
+        else if (!m_widePicOutlet && wet && speed > 0.5f && surface.waves[1].amplitude == 0 &&
+                 surface.time - m_wideWaveStart[0] >= 0.5f)
+        {
+            emit(1);
+        }
+        if (wet)
+            m_wideLastContact = surface.time;
+
+        const auto& first = surface.waves.front();
+        const float reach = first.center[1] + first.age * Engine::WideWaterSurface::WaveSpeed;
+        if (patch && first.amplitude > 0 && reach > patchMaxZ && !m_widePassedPicBounds)
+        {
+            if (m_logFile)
+                std::fprintf(m_logFile, "[WIDE WAVE] past-pic step=%d reach-z=%.3f\n", state.stepIndex, reach);
+            m_widePassedPicBounds = true;
+        }
+    }
+    if (patch && m_widePicInlet && surface.overlayPic)
+    {
+        // Sample the same finite wave fronts as the surface shader at the
+        // negative-Z edge of the authored PIC volume.
+        const float meanDepth = std::max(0.1f, surface.level - patch->origin[1]);
+        float heightDelta = 0;
+        float flowDelta = 0;
+        const float spread = std::min(1.0f, patch->spacing * patch->cells[0] * 0.25f);
+        for (float x : {patchCenterX - spread, patchCenterX, patchCenterX + spread})
+        {
+            for (unsigned i = 0; i < surface.waves.size(); ++i)
+            {
+                const auto& wave = surface.waves[i];
+                if ((i == 1 && surface.outletWave) || wave.amplitude <= 0)
+                    continue;
+                const float dz = patchMinZ - wave.center[1];
+                const float distance = std::hypot(x - wave.center[0], dz);
+                const float delta = distance - Engine::WideWaterSurface::WaveSpeed * wave.age;
+                const float u = delta / 0.85f;
+                if (std::abs(u) >= 1)
+                    continue;
+                const float envelope = 1 - u * u;
+                const float amplitude = wave.amplitude * (1 - std::exp(-8 * wave.age)) *
+                    std::exp(-0.36f * wave.age) / std::sqrt(1 + distance);
+                const float displacement = amplitude * envelope * envelope * std::cos(7 * delta);
+                heightDelta += displacement / 3;
+                flowDelta += displacement * Engine::WideWaterSurface::WaveSpeed / meanDepth *
+                    dz / (3 * std::max(distance, 0.05f));
+            }
+        }
+        const RtFluid::PicInletTarget inlet{surface.level - patch->origin[1] + heightDelta,
+            std::clamp(m_widePicBaseFlowZ + flowDelta, -1.0f, 1.0f)};
+        m_trackedVehicleMode.SetWaterInlet(inlet);
+        if (m_logFile && state.stepIndex % 5 == 0)
+            std::fprintf(m_logFile, "[PIC INLET] step=%d height=%.4f flow-z=%.4f\n",
+                state.stepIndex, inlet.height, inlet.flowZ);
+    }
+    if (patch && m_widePicOutlet && surface.overlayPic)
+    {
+        const auto& water = m_trackedVehicleMode.Water();
+        if (const auto sample = water.LastOutlet())
+        {
+            if (m_logFile)
+                std::fprintf(m_logFile, "[PIC OUTLET] step=%d height=%.4f speed=%.4f samples=%.0f\n",
+                    state.stepIndex, sample->height, sample->outwardSpeed, sample->samples);
+            const float rise = patch->origin[1] + sample->height - surface.level;
+            const float minOutletSpeed = m_wideRiverSamples.empty() ? 0.025f : 0.01f;
+            if (!m_outletWaveSent && water.HasWetContact() && sample->samples >= 8 &&
+                rise > 0.012f && sample->outwardSpeed > minOutletSpeed)
+            {
+                const float outletZ = patchMaxZ;
+                const float amplitude = std::clamp(0.65f * rise + 0.1f * sample->outwardSpeed, 0.04f, 0.22f);
+                surface.waves[1] = {{patchCenterX, outletZ}, 0, amplitude};
+                m_wideWaveStart[1] = surface.time;
+                surface.outletWave = m_outletWaveSent = true;
+                if (m_logFile)
+                    std::fprintf(m_logFile, "[PIC WAVE] emitted step=%d at-z=%.3f amplitude=%.4f\n",
+                        state.stepIndex, outletZ, amplitude);
+            }
+        }
+        if (m_outletWaveSent && !m_outletWaveReached &&
+            surface.waves[1].age * Engine::WideWaterSurface::WaveSpeed >= 2.0f)
+        {
+            m_outletWaveReached = true;
+            if (m_logFile)
+            {
+                const auto& wave = surface.waves[1];
+                const float reach = wave.age * Engine::WideWaterSurface::WaveSpeed;
+                std::fprintf(m_logFile, "[PIC WAVE] reached step=%d z=%.3f x=%.3f\n", state.stepIndex,
+                    wave.center[1] + reach * surface.outletDirectionXZ[1],
+                    wave.center[0] + reach * surface.outletDirectionXZ[0]);
+            }
+        }
+    }
+    m_sceneRenderer.EngineForDebugTools().SetWideWater(surface);
+}
+#endif
+
 void TankSandboxApp::EnterTrackedVehicleMode()
 {
+#ifdef TANK_ENABLE_FLUID
+    auto& waterRenderer = m_sceneRenderer.EngineForDebugTools();
+    m_wideSurface.reset();
+    m_wideRiverSamples.clear();
+    m_wideLastContact = -1.0f;
+    m_widePassedPicBounds = false;
+    m_outletWaveSent = m_outletWaveReached = false;
+    waterRenderer.SetWideWater(std::nullopt);
+    const auto* manifest = m_trackedVehicleMode.ManifestMap();
+    const auto* patch = manifest && manifest->water ? &*manifest->water : nullptr;
+    const bool explicitSelection = !m_requestedWideWater.empty() || m_wideWaterDemo != WideWaterDemo::None;
+    const Tank::Map::WideWaterArea* area = nullptr;
+    if (manifest)
+    {
+        std::string id = m_requestedWideWater;
+        if (id.empty() && m_wideWaterDemo == WideWaterDemo::Pond)
+            id = "pond";
+        else if (id.empty() && m_wideWaterDemo != WideWaterDemo::None)
+            id = "river";
+        else if (id.empty() && !m_stageWaterProfileDry)
+            id = manifest->defaultWideWater;
+
+        const auto found = std::ranges::find(manifest->wideWater, id, &Tank::Map::WideWaterArea::id);
+        if (found != manifest->wideWater.end())
+            area = &*found;
+    }
+    if (explicitSelection && !area)
+    {
+        m_customMapStatus = "The selected map has no matching wide water surface.";
+        return;
+    }
+
+    const bool spline = area && area->shape == Tank::Map::WideWaterShape::RiverSpline;
+    if (spline)
+    {
+        auto samples = Tank::Map::SampleRiverSpline(area->controlPoints);
+        if (!samples)
+        {
+            m_customMapStatus = "The selected river spline cannot be sampled.";
+            return;
+        }
+        m_wideRiverSamples = std::move(*samples);
+    }
+    const bool wide = area != nullptr;
+    const bool hybrid = wide && m_wideWaterDemo == WideWaterDemo::Hybrid && !m_stageWaterProfileDry;
+    if (hybrid && (!patch || std::abs(area->surfaceY - patch->surfaceY) > 0.001f))
+    {
+        m_customMapStatus = "Hybrid water requires a local PIC volume at the same surface level.";
+        return;
+    }
+    std::array<float, 2> outletDirection{0.0f, 1.0f};
+    if (hybrid && spline && m_widePicOutlet)
+    {
+        const float outletX = patch->origin[0] + 0.5f * patch->spacing * patch->cells[0];
+        const float outletZ = patch->origin[2] + patch->spacing * patch->cells[2];
+        const auto outlet = Tank::Map::LocateOnRiver(m_wideRiverSamples, {outletX, outletZ});
+        if (!outlet || !outlet->IsInside())
+        {
+            m_customMapStatus = "The PIC outlet center must be inside the river spline.";
+            return;
+        }
+        const float direction = std::copysign(1.0f, area->flowZ);
+        outletDirection = {outlet->tangentXZ[0] * direction, outlet->tangentXZ[1] * direction};
+        if (outletDirection[1] <= 0.0f)
+        {
+            m_customMapStatus = "The river must flow out of the positive-Z face of the PIC volume.";
+            return;
+        }
+        if (m_logFile)
+            std::fprintf(m_logFile, "[SPLINE PIC OUTLET] x=%.3f z=%.3f downstream=(%.4f,%.4f)\n",
+                outletX, outletZ, outletDirection[0], outletDirection[1]);
+    }
+    m_widePicBaseFlowZ = wide ? area->flowZ : 0.0f;
+    if (hybrid && spline && m_widePicInlet)
+    {
+        const float inletX = patch->origin[0] + 0.5f * patch->spacing * patch->cells[0];
+        const auto inlet = Tank::Map::LocateOnRiver(m_wideRiverSamples, {inletX, patch->origin[2]});
+        if (!inlet || !inlet->IsInside())
+        {
+            m_customMapStatus = "The PIC inlet center must be inside the river spline.";
+            return;
+        }
+        m_widePicBaseFlowZ = area->flowZ * inlet->tangentXZ[1];
+        if (area->flowZ != 0.0f && m_widePicBaseFlowZ <= 0.0f)
+        {
+            m_customMapStatus = "The river must flow into the negative-Z face of the PIC volume.";
+            return;
+        }
+        if (m_logFile)
+            std::fprintf(m_logFile, "[SPLINE PIC INLET] x=%.3f z=%.3f tangent=(%.4f,%.4f) projected-flow-z=%.4f\n",
+                inletX, patch->origin[2], inlet->tangentXZ[0], inlet->tangentXZ[1], m_widePicBaseFlowZ);
+    }
+    m_trackedVehicleMode.SetWaterGraphics(m_graphicsDevice, m_stageWaterProfile,
+        m_stageWaterProfileDry || (wide && !hybrid), hybrid && m_adaptivePic, hybrid && m_widePicOutlet);
+    if (m_stageWaterProfileDry)
+        m_sceneRenderer.SetRenderingPath(RtPbrSurveyEngine::RenderingPath::Deferred);
+#endif
     ClearVehicleInputState();
     m_peakCpuFrameTimeMs = 0.0f;
     m_cpuFrameTimeSamples.fill(0.0f);
@@ -2533,10 +3147,76 @@ void TankSandboxApp::EnterTrackedVehicleMode()
     }
     ActivateOrbitCamera(m_trackedVehicleMode.GetScene(), { 0.0f, 0.8f, 0.0f });
     m_appMode = AppMode::PhysicsTrackedVehicle;
+#ifdef TANK_ENABLE_FLUID
+    if (wide)
+    {
+        m_sceneRenderer.SetRenderingPath(RtPbrSurveyEngine::RenderingPath::Deferred);
+        m_wideSurface = Engine::WideWaterSurface{area->centerXZ, area->halfSizeXZ, area->surfaceY,
+            area->flowZ, area->shape == Tank::Map::WideWaterShape::Ellipse};
+        if (spline)
+        {
+            auto samples = std::make_shared<std::vector<std::array<float, 4>>>();
+            samples->reserve(m_wideRiverSamples.size());
+            auto minimum = m_wideRiverSamples.front().centerXZ;
+            auto maximum = minimum;
+            for (const auto& sample : m_wideRiverSamples)
+            {
+                samples->push_back({sample.centerXZ[0], sample.centerXZ[1], sample.halfWidth, sample.distanceAlong});
+                for (size_t axis = 0; axis < 2; ++axis)
+                {
+                    minimum[axis] = std::min(minimum[axis], sample.centerXZ[axis] - sample.halfWidth);
+                    maximum[axis] = std::max(maximum[axis], sample.centerXZ[axis] + sample.halfWidth);
+                }
+            }
+            for (size_t axis = 0; axis < 2; ++axis)
+            {
+                m_wideSurface->center[axis] = (minimum[axis] + maximum[axis]) * 0.5f;
+                m_wideSurface->halfSize[axis] = (maximum[axis] - minimum[axis]) * 0.5f;
+            }
+            m_wideSurface->riverSamples = std::move(samples);
+        }
+        m_wideSurface->outletDirectionXZ = outletDirection;
+        m_wideSurface->overlayPic = hybrid;
+        if (hybrid && m_widePicInlet)
+            m_trackedVehicleMode.SetWaterInlet({m_wideSurface->level - patch->origin[1], m_widePicBaseFlowZ});
+        waterRenderer.SetWideWater(m_wideSurface);
+    }
+    if (m_logFile && area)
+        std::fprintf(m_logFile, "[WIDE WATER] id=%s shape=%s center=(%.2f,%.2f) half=(%.2f,%.2f) level=%.3f flow-z=%.3f\n",
+            area->id.c_str(), spline ? "riverSpline" :
+                (area->shape == Tank::Map::WideWaterShape::Ellipse ? "ellipse" : "rectangle"),
+            m_wideSurface->center[0], m_wideSurface->center[1],
+            m_wideSurface->halfSize[0], m_wideSurface->halfSize[1], area->surfaceY, area->flowZ);
+    if (m_stageWaterProfile)
+    {
+        auto& engine = m_sceneRenderer.EngineForDebugTools();
+        engine.SetVSyncEnabled(!m_commandLineOptions.disableVSync);
+        m_stageWaterProfileAdapter.Reset();
+        const auto luid = m_graphicsDevice.Device()->GetAdapterLuid();
+        const HRESULT result = m_graphicsDevice.DxgiFactory()->EnumAdapterByLuid(
+            luid, IID_PPV_ARGS(&m_stageWaterProfileAdapter));
+        if (FAILED(result) && m_logFile)
+            std::fprintf(m_logFile, "[WATER PROFILE] DXGI memory counters unavailable (0x%08lx)\n",
+                static_cast<unsigned long>(result));
+        if (m_logFile)
+            std::fprintf(m_logFile, "[WATER PROFILE] viewport=%ux%u vsync=%s mode=%s\n",
+                m_windowInfo.width, m_windowInfo.height, engine.VSyncEnabled() ? "on" : "off",
+                hybrid ? (m_widePicOutlet ? "feedback" : (m_adaptivePic ? "adaptive" : (m_widePicInlet ? "inlet" : "hybrid"))) :
+                    (wide ? "wide" : (m_stageWaterProfileDry ? "dry" : "water")));
+    }
+#endif
     if (m_cameraController.AutoLoad())
     {
         LoadCameraSettings();
     }
+#ifdef TANK_ENABLE_FLUID
+    if (m_stageWaterCrossing && (m_trackedVehicleMode.HasStageWater() || m_stageWaterProfileDry))
+    {
+        m_cameraController.SetFollowEnabled(true);
+        m_cameraController.SetFollowDistance(22.0f);
+        m_cameraController.SetFollowYawOffsetDegrees(45.0f);
+    }
+#endif
 }
 
 void TankSandboxApp::ActivateOrbitCamera(Engine::Scene& scene, const XMFLOAT3& pivot)
@@ -2574,6 +3254,10 @@ Engine::CameraState* TankSandboxApp::ActiveCamera()
     {
     case AppMode::PhysicsBoxDrop:
         return m_boxDropMode.ActiveCamera();
+#ifdef TANK_ENABLE_FLUID
+    case AppMode::WaterTest:
+        return &m_waterTestMode.Scene().camera;
+#endif
     case AppMode::PhysicsTrackedVehicle:
         return m_trackedVehicleMode.ActiveCamera();
     case AppMode::TopMenu:
@@ -2590,6 +3274,10 @@ Engine::Scene* TankSandboxApp::ActiveScene()
     {
     case AppMode::PhysicsBoxDrop:
         return &m_boxDropMode.GetScene();
+#ifdef TANK_ENABLE_FLUID
+    case AppMode::WaterTest:
+        return &m_waterTestMode.Scene();
+#endif
     case AppMode::PhysicsTrackedVehicle:
         return &m_trackedVehicleMode.GetScene();
     case AppMode::TopMenu:

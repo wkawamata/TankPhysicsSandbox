@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "name": "Exp Pond - Offset",
+  "playerSpawn": {
+    "position": [
+      -10,
+      2.7,
+      0
+    ],
+    "rotationDegrees": [
+      0,
+      90,
+      0
+    ]
+  },
+  "wideWater": [
+    {
+      "id": "shifted-pond",
+      "shape": "ellipse",
+      "centerXZ": [
+        0.5,
+        1.25
+      ],
+      "halfSizeXZ": [
+        4.3,
+        7.0
+      ],
+      "surfaceY": 1.08,
+      "flowZ": 0.18
+    }
+  ],
+  "instances": [
+    {
+      "id": "riverbed",
+      "asset": "RiverBed.gltf",
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "rotationDegrees": [
+        0,
+        0,
+        0
+      ],
+      "scale": 1
+    }
+  ],
+  "clearAreas": [],
+  "defaultWideWater": "shifted-pond"
+}

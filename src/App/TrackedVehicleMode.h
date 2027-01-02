@@ -25,6 +25,9 @@
 #include <optional>
 #include <windows.h>
 #include <Runtime/DebugLine.h>
+#ifdef TANK_ENABLE_FLUID
+#include "App/StageWater.h"
+#endif
 
 namespace Engine { struct CameraState; class Scene; }
 namespace RtPbrSurvey { class SceneRenderer; }
@@ -39,6 +42,29 @@ public:
 
     bool Enter(RtPbrSurvey::SceneRenderer& renderer);
     void Exit(RtPbrSurvey::SceneRenderer& renderer);
+#ifdef TANK_ENABLE_FLUID
+    void SetWaterGraphics(GraphicsDevice& graphics, bool profile, bool dry, bool adaptive, bool outletFeedback)
+    {
+        m_waterGraphics = &graphics;
+        m_stageWaterProfile = profile;
+        m_stageWaterDry = dry;
+        m_stageWaterAdaptive = adaptive;
+        m_stageWaterOutlet = outletFeedback;
+    }
+    const Tank::App::StageWater& Water() const { return m_stageWater; }
+    void SetWaterInlet(RtFluid::PicInletTarget target) { m_stageWater.SetInlet(target); }
+    void SetWaterPressureDebug(RtPbrSurvey::SceneRenderer& renderer, bool enabled, int layer)
+    { m_stageWater.SetPressureDebug(renderer, enabled, layer); }
+    void SetWaterBedDebug(RtPbrSurvey::SceneRenderer& renderer, Tank::App::StageWater::BedView view, bool bounds)
+    { m_stageWater.SetBedDebug(renderer, view, bounds); }
+    void SetWaterBoundaryVelocityDebug(RtPbrSurvey::SceneRenderer& renderer, bool enabled)
+    { m_stageWater.SetBoundaryVelocityDebug(renderer, enabled); }
+    void SetWaterPressureReactionDebug(RtPbrSurvey::SceneRenderer& renderer, bool enabled)
+    { m_stageWater.SetPressureReactionDebug(renderer, enabled); }
+    bool HasStageWater() const { return m_stageWater.Active(); }
+    bool ReportStageWater(FILE* log) { return m_stageWater.Report(log); }
+    void StopStageWater(RtPbrSurvey::SceneRenderer& renderer) { m_stageWater.Stop(renderer); }
+#endif
 
     void UpdateInput(
         const Tank::Input::GamepadState& gamepadState,
@@ -71,6 +97,7 @@ public:
     Engine::Scene& GetScene();
 
     Tank::Physics::TrackedVehicleTest& Test() { return m_test; }
+    bool& ShowContactLoads() { return m_showContactLoads; }
     const Tank::Physics::TrackedVehicleTestState& TestState() const { return m_test.State(); }
     const Tank::Physics::TrackedDriverInput& DriverInput() const { return m_test.DriverInput(); }
     Tank::Rendering::MortarRangeCue MortarRangeCue() const;
@@ -107,6 +134,7 @@ public:
     bool& MapVisualMeshes() { return m_mapVisualMeshes; }
     bool& MapMarkersVisible() { return m_mapMarkersVisible; }
     bool HasManifestMap() const { return m_manifestMap.has_value(); }
+    const Tank::Map::Manifest* ManifestMap() const { return m_manifestMap ? &*m_manifestMap : nullptr; }
     bool ManifestMissingVisuals() const { return m_manifestMissingVisuals; }
     bool& TrackShoeDisplay() { return m_visualSettings.showDummyTrackShoes; }
     bool& ShowTrackProxies() { return m_showTrackProxies; }
@@ -225,9 +253,21 @@ private:
     bool m_mapMarkersVisible = true;
     bool m_manifestMissingVisuals = false;
     bool m_tankVisualMaterialApplyPending = false;
+#ifdef TANK_ENABLE_FLUID
+    bool InitializeStageWater(RtPbrSurvey::SceneRenderer& renderer);
+    GraphicsDevice* m_waterGraphics = nullptr;
+    Tank::App::StageWater m_stageWater;
+    bool m_stageWaterProfile = false;
+    bool m_stageWaterDry = false;
+    bool m_stageWaterAdaptive = false;
+    bool m_stageWaterOutlet = false;
+#endif
     bool m_active = false;
     std::array<RtPbrSurvey::DebugLineHandle, 32> m_mortarRangeLines = {};
     std::vector<RtPbrSurvey::DebugLineHandle> m_assaultTracerLines;
+    void UpdateContactLoadOverlay(RtPbrSurvey::SceneRenderer& renderer);
+    std::vector<RtPbrSurvey::DebugLineHandle> m_contactLoadLines;
+    bool m_showContactLoads = false;
     std::uint64_t m_lastAssaultRoundsFired = 0;
     bool m_lastLoggedMortarVisible = false;
     bool m_mapCleared = false;

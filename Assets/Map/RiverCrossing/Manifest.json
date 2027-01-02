@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "name": "RiverCrossing",
+  "playerSpawn": {
+    "position": [
+      -10,
+      2.7,
+      0
+    ],
+    "rotationDegrees": [
+      0,
+      90,
+      0
+    ]
+  },
+  "water": {
+    "origin": [
+      -8,
+      0,
+      -4
+    ],
+    "cells": [
+      64,
+      16,
+      32
+    ],
+    "spacing": 0.25,
+    "surfaceY": 1.15
+  },
+  "wideWater": [
+    {
+      "id": "river",
+      "shape": "rectangle",
+      "centerXZ": [0, 0],
+      "halfSizeXZ": [5.5, 10],
+      "surfaceY": 1.15,
+      "flowZ": 0.65
+    },
+    {
+      "id": "pond",
+      "shape": "ellipse",
+      "centerXZ": [0, 0],
+      "halfSizeXZ": [5.5, 8.5],
+      "surfaceY": 1.15,
+      "flowZ": 0
+    }
+  ],
+  "instances": [
+    {
+      "id": "riverbed",
+      "asset": "RiverBed.gltf",
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "rotationDegrees": [
+        0,
+        0,
+        0
+      ],
+      "scale": 1
+    }
+  ],
+  "clearAreas": []
+}

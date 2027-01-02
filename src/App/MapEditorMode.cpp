@@ -21,6 +21,7 @@
 #include <stdexcept>
 #include <algorithm>
 #include <system_error>
+#include <cmath>
 #include <imgui.h>
 #include <imgui_stdlib.h>
 
@@ -86,6 +87,7 @@ void MapEditorMode::ApplyManifestSnapshot(const Tank::Map::Manifest& manifest)
         return;
     }
 
+    m_wideWaterSelectedId.clear();
     m_selectedNodeIds = Tank::Map::ValidSelection(manifest, m_selectedNodeIds);
     m_mapNameDraft = Tank::Map::MapName(manifest, m_map.Folder());
     m_mapNameError.clear();
@@ -170,6 +172,11 @@ void MapEditorMode::FlushPendingGizmoEdit()
 
 void MapEditorMode::ClearUndoHistory()
 {
+    m_terrainStrokeMode = 0;
+    m_terrainStrokeActive = false;
+    m_terrainStroke.clear();
+    m_pickTerrainBrushCenter = false;
+    m_wideWaterSelectedId.clear();
     m_viewEdit.Clear();
     m_manifestEdit.Clear();
     m_gizmoEdit.Clear();
@@ -795,6 +802,7 @@ void MapEditorMode::DrawPlacementGizmo(const Engine::CameraState& camera, float 
 }
 void MapEditorMode::UpdateViewportPicking(
     const std::function<std::optional<std::string>(float, float)>& pick,
+    const std::function<std::optional<std::array<float, 2>>(const Tank::Map::TerrainPatch&, float, float)>& pickTerrain,
     const std::function<std::vector<std::string>(float,float,float,float)>& rectangle)
 {
     const auto& io = ImGui::GetIO();
@@ -805,6 +813,67 @@ void MapEditorMode::UpdateViewportPicking(
     {m_viewportPickPending = !blocked; m_viewportPickExtend = io.KeyShift; m_selectionDragStart={io.MousePos.x,io.MousePos.y};}
     if (blocked) m_viewportPickPending = false;
     const bool dragging = io.MouseDragMaxDistanceSqr[ImGuiMouseButton_Left] > io.MouseDragThreshold*io.MouseDragThreshold;
+    m_terrainBrushHover.reset();
+    if (m_terrainStrokeMode != 0 && (!m_map.IsOpen() || !m_map.Document().terrain ||
+        ImGui::IsKeyPressed(ImGuiKey_Escape, false)))
+    {
+        m_terrainStrokeMode = 0;
+        m_terrainStrokeActive = false;
+        m_terrainStroke.clear();
+        m_viewportPickPending = false;
+    }
+    if (m_terrainStrokeMode != 0)
+    {
+        m_viewportPickPending = false;
+        if (!blocked && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+        {
+            m_terrainStrokeActive = true;
+            m_terrainStroke.clear();
+        }
+        if (!blocked)
+        {
+            const auto* viewport = ImGui::GetMainViewport();
+            m_terrainBrushHover = pickTerrain(*m_map.Document().terrain,
+                io.MousePos.x - viewport->Pos.x, io.MousePos.y - viewport->Pos.y);
+        }
+        if (!m_terrainStrokeActive) return;
+        if (m_terrainStroke.empty() || m_terrainStroke.back() != m_terrainBrushHover)
+            m_terrainStroke.push_back(m_terrainBrushHover);
+        if (!ImGui::IsMouseReleased(ImGuiMouseButton_Left)) return;
+
+        m_terrainStrokeActive = false;
+        const auto before = m_map.Document();
+        auto after = before;
+        const bool raise = m_terrainStrokeMode == 1;
+        if (Tank::Map::SculptTerrainStroke(*after.terrain, m_terrainStroke, m_terrainBrushRadius,
+            raise ? m_terrainBrushHeight : -m_terrainBrushHeight))
+            CommitManifestEdit(before, after, raise ? "Raise terrain stroke" : "Lower terrain stroke");
+        m_terrainStroke.clear();
+        return;
+    }
+    if (m_pickTerrainBrushCenter && (!m_map.IsOpen() || !m_map.Document().terrain ||
+        ImGui::IsKeyPressed(ImGuiKey_Escape, false)))
+    {
+        m_pickTerrainBrushCenter = false;
+        m_viewportPickPending = false;
+    }
+    if (m_pickTerrainBrushCenter)
+    {
+        if (!ImGui::IsMouseReleased(ImGuiMouseButton_Left)) return;
+        const bool click = std::exchange(m_viewportPickPending, false) && !dragging;
+        if (click)
+        {
+            const auto* viewport = ImGui::GetMainViewport();
+            const auto center = pickTerrain(*m_map.Document().terrain,
+                io.MousePos.x - viewport->Pos.x, io.MousePos.y - viewport->Pos.y);
+            if (center)
+            {
+                m_terrainBrushCenter = *center;
+                m_pickTerrainBrushCenter = false;
+            }
+        }
+        return;
+    }
     if (m_viewportPickPending && dragging)
     {
         auto* draw=ImGui::GetForegroundDrawList();
@@ -1274,6 +1343,439 @@ bool MapEditorMode::Execute(HWND__* owner)
     return false;
 }
 
+namespace
+{
+    bool CanPreviewWideWater(const Tank::Map::WideWaterArea& area)
+    {
+        return std::isfinite(area.surfaceY) &&
+            std::isfinite(area.centerXZ[0]) && std::isfinite(area.centerXZ[1]) &&
+            std::isfinite(area.halfSizeXZ[0]) && std::isfinite(area.halfSizeXZ[1]) &&
+            area.halfSizeXZ[0] > 0.0f && area.halfSizeXZ[1] > 0.0f;
+    }
+}
+
+std::optional<Tank::Map::WideWaterArea> MapEditorMode::ConsumeWideWaterFocusRequest()
+{
+    if (!std::exchange(m_wideWaterFocusRequested, false) || !m_map.IsOpen() ||
+        m_wideWaterSelectedId.empty() || !CanPreviewWideWater(m_wideWaterDraft))
+        return std::nullopt;
+    return m_wideWaterDraft;
+}
+
+void MapEditorMode::DrawWideWaterOutline(const Engine::CameraState& camera) const
+{
+    if (!m_map.IsOpen() || !m_wideWaterPanelOpen || m_wideWaterSelectedId.empty()) return;
+    const auto& area = m_wideWaterDraft;
+    const bool spline = area.shape == Tank::Map::WideWaterShape::RiverSpline;
+    if (!std::isfinite(area.surfaceY) || (!spline && !CanPreviewWideWater(area))) return;
+
+    using namespace DirectX;
+    const auto* viewport = ImGui::GetMainViewport();
+    if (viewport->Size.x <= 0.0f || viewport->Size.y <= 0.0f) return;
+    const auto viewProjection = Engine::CreateCameraViewMatrix(camera) *
+        Engine::CreateCameraProjectionMatrix(camera, viewport->Size.x / viewport->Size.y);
+    const auto projectWorld = [&](float x, float z)
+    {
+        return XMVector4Transform(XMVectorSet(x, area.surfaceY, z, 1.0f), viewProjection);
+    };
+    const auto project = [&](float x, float z)
+    {
+        return projectWorld(area.centerXZ[0] + x * area.halfSizeXZ[0],
+            area.centerXZ[1] + z * area.halfSizeXZ[1]);
+    };
+    const auto toScreen = [&](FXMVECTOR p)
+    {
+        const float w = XMVectorGetW(p);
+        return ImVec2(viewport->Pos.x + (0.5f + 0.5f * XMVectorGetX(p) / w) * viewport->Size.x,
+            viewport->Pos.y + (0.5f - 0.5f * XMVectorGetY(p) / w) * viewport->Size.y);
+    };
+    auto* drawList = ImGui::GetBackgroundDrawList();
+    const auto drawSegment = [&](FXMVECTOR start, FXMVECTOR end, ImU32 color)
+    {
+        XMFLOAT4 a, b;
+        XMStoreFloat4(&a, start);
+        XMStoreFloat4(&b, end);
+        // Clip in homogeneous coordinates before dividing by W.
+        const std::array first{a.w + a.x, a.w - a.x, a.w + a.y, a.w - a.y, a.z, a.w - a.z};
+        const std::array last{b.w + b.x, b.w - b.x, b.w + b.y, b.w - b.y, b.z, b.w - b.z};
+        float minT = 0.0f, maxT = 1.0f;
+        for (size_t plane = 0; plane < first.size(); ++plane)
+        {
+            const float from = first[plane], to = last[plane];
+            if (!std::isfinite(from) || !std::isfinite(to) || (from < 0.0f && to < 0.0f)) return;
+            if (from < 0.0f) minT = std::max(minT, from / (from - to));
+            if (to < 0.0f) maxT = std::min(maxT, from / (from - to));
+        }
+        if (minT > maxT) return;
+        const auto clippedStart = XMVectorLerp(start, end, minT);
+        const auto clippedEnd = XMVectorLerp(start, end, maxT);
+        if (XMVectorGetW(clippedStart) <= 0.0f || XMVectorGetW(clippedEnd) <= 0.0f) return;
+        drawList->AddLine(toScreen(clippedStart), toScreen(clippedEnd), color, 2.0f);
+    };
+    if (spline)
+    {
+        const auto samples = Tank::Map::SampleRiverSpline(area.controlPoints);
+        if (!samples) return;
+        constexpr ImU32 bankColor = IM_COL32(65, 215, 255, 255);
+        constexpr ImU32 centerColor = IM_COL32(142, 200, 220, 255);
+        constexpr ImU32 flowColor = IM_COL32(255, 211, 92, 255);
+        const auto bank = [&](size_t i, float side)
+        {
+            const auto& point = (*samples)[i];
+            const auto& a = (*samples)[i == 0 ? 0 : i - 1].centerXZ;
+            const auto& b = (*samples)[std::min(i + 1, samples->size() - 1)].centerXZ;
+            const float dx = b[0] - a[0], dz = b[1] - a[1];
+            const float length = std::hypot(dx, dz);
+            const float width = length > 0.0f ? side * point.halfWidth / length : 0.0f;
+            return projectWorld(point.centerXZ[0] - dz * width, point.centerXZ[1] + dx * width);
+        };
+        for (size_t i = 1; i < samples->size(); ++i)
+        {
+            const auto& a = (*samples)[i - 1].centerXZ;
+            const auto& b = (*samples)[i].centerXZ;
+            drawSegment(projectWorld(a[0], a[1]), projectWorld(b[0], b[1]), centerColor);
+            for (const float side : {-1.0f, 1.0f})
+                drawSegment(bank(i - 1, side), bank(i, side), bankColor);
+        }
+        if (!std::isfinite(area.flowZ) || area.flowZ == 0.0f) return;
+        const float direction = std::copysign(1.0f, area.flowZ);
+        for (int marker = 1; marker <= 3; ++marker)
+        {
+            const auto& a = (*samples)[0];
+            const float along = std::lerp(a.distanceAlong, samples->back().distanceAlong, marker / 4.0f);
+            const auto next = std::lower_bound(samples->begin() + 1, samples->end(), along,
+                [](const auto& sample, float target) { return sample.distanceAlong < target; });
+            if (next == samples->end()) continue;
+            const auto& previous = *(next - 1);
+            const float segmentLength = next->distanceAlong - previous.distanceAlong;
+            if (segmentLength <= 0.0f) continue;
+            const float t = (along - previous.distanceAlong) / segmentLength;
+            const float x = std::lerp(previous.centerXZ[0], next->centerXZ[0], t);
+            const float z = std::lerp(previous.centerXZ[1], next->centerXZ[1], t);
+            const float dx = (next->centerXZ[0] - previous.centerXZ[0]) / segmentLength * direction;
+            const float dz = (next->centerXZ[1] - previous.centerXZ[1]) / segmentLength * direction;
+            const float length = std::min(2.0f, std::lerp(previous.halfWidth, next->halfWidth, t) * 0.5f);
+            const auto tip = projectWorld(x + dx * length, z + dz * length);
+            drawSegment(projectWorld(x - dx * length, z - dz * length), tip, flowColor);
+            drawSegment(projectWorld(x - dz * length * 0.45f, z + dx * length * 0.45f), tip, flowColor);
+            drawSegment(projectWorld(x + dz * length * 0.45f, z - dx * length * 0.45f), tip, flowColor);
+        }
+        return;
+    }
+
+    // The map stores signed flow along world Z. Keep the marker inside both shapes.
+    if (std::isfinite(area.flowZ) && area.flowZ != 0.0f)
+    {
+        constexpr ImU32 flowColor = IM_COL32(255, 211, 92, 255);
+        const float direction = std::copysign(1.0f, area.flowZ);
+        const auto tip = project(0.0f, 0.65f * direction);
+        drawSegment(project(0.0f, -0.65f * direction), tip, flowColor);
+        drawSegment(project(-0.22f, 0.34f * direction), tip, flowColor);
+        drawSegment(project(0.22f, 0.34f * direction), tip, flowColor);
+    }
+
+    constexpr ImU32 outlineColor = IM_COL32(65, 215, 255, 255);
+    if (area.shape == Tank::Map::WideWaterShape::Ellipse)
+    {
+        constexpr int segmentCount = 64;
+        const auto first = project(1.0f, 0.0f);
+        auto previous = first;
+        for (int segment = 1; segment < segmentCount; ++segment)
+        {
+            const float angle = XM_2PI * static_cast<float>(segment) / segmentCount;
+            const auto point = project(std::cos(angle), std::sin(angle));
+            drawSegment(previous, point, outlineColor);
+            previous = point;
+        }
+        drawSegment(previous, first, outlineColor);
+        return;
+    }
+    const XMVECTOR corners[] = {
+        project(-1.0f, -1.0f), project(1.0f, -1.0f), project(1.0f, 1.0f), project(-1.0f, 1.0f)
+    };
+    for (int edge = 0; edge < 4; ++edge)
+        drawSegment(corners[edge], corners[(edge + 1) % 4], outlineColor);
+}
+
+void MapEditorMode::DrawTerrainBrushOutline(const Engine::CameraState& camera) const
+{
+    if (!m_terrainBrushHover || !m_map.IsOpen() || !m_map.Document().terrain ||
+        !std::isfinite(m_terrainBrushRadius) || m_terrainBrushRadius <= 0.0f) return;
+    using namespace DirectX;
+    const auto* viewport = ImGui::GetMainViewport();
+    if (viewport->Size.x <= 0.0f || viewport->Size.y <= 0.0f) return;
+    const auto viewProjection = Engine::CreateCameraViewMatrix(camera) *
+        Engine::CreateCameraProjectionMatrix(camera, viewport->Size.x / viewport->Size.y);
+    const auto& terrain = *m_map.Document().terrain;
+    constexpr unsigned count = Tank::Map::TerrainPatch::SampleCount;
+    const auto project = [&](float angle) -> std::optional<ImVec2>
+    {
+        const float x = (*m_terrainBrushHover)[0] + m_terrainBrushRadius * std::cos(angle);
+        const float z = (*m_terrainBrushHover)[1] + m_terrainBrushRadius * std::sin(angle);
+        const float gx = (x - terrain.origin[0]) / terrain.spacing;
+        const float gz = (z - terrain.origin[2]) / terrain.spacing;
+        if (gx < 0.0f || gz < 0.0f || gx > count - 1 || gz > count - 1)
+            return std::nullopt;
+        const unsigned ix = (std::min)(static_cast<unsigned>(gx), count - 2);
+        const unsigned iz = (std::min)(static_cast<unsigned>(gz), count - 2);
+        const float u = gx - ix, v = gz - iz;
+        const unsigned i = iz * count + ix;
+        const float high = terrain.heights[i + 1], low = terrain.heights[i + count];
+        const float h = u + v <= 1.0f
+            ? terrain.heights[i] * (1.0f - u - v) + high * u + low * v
+            : terrain.heights[i + count + 1] * (u + v - 1.0f) + high * (1.0f - v) + low * (1.0f - u);
+        const auto p = XMVector4Transform(XMVectorSet(x, terrain.origin[1] + h, z, 1.0f), viewProjection);
+        const float w = XMVectorGetW(p);
+        const float depth = XMVectorGetZ(p);
+        if (w <= 0.0f || depth < 0.0f || depth > w) return std::nullopt;
+        return ImVec2(viewport->Pos.x + (0.5f + 0.5f * XMVectorGetX(p) / w) * viewport->Size.x,
+            viewport->Pos.y + (0.5f - 0.5f * XMVectorGetY(p) / w) * viewport->Size.y);
+    };
+    auto* draw = ImGui::GetBackgroundDrawList();
+    const ImU32 color = m_terrainStrokeMode == 1 ? IM_COL32(255, 211, 92, 255) : IM_COL32(90, 205, 255, 255);
+    constexpr int segments = 48;
+    auto previous = project(0.0f);
+    for (int segment = 1; segment <= segments; ++segment)
+    {
+        const auto next = project(XM_2PI * segment / segments);
+        if (previous && next) draw->AddLine(*previous, *next, color, 2.0f);
+        previous = next;
+    }
+}
+
+void MapEditorMode::DrawTerrainSettings()
+{
+    if (!ImGui::CollapsingHeader("Terrain")) return;
+    const auto& map = m_map.Document();
+    if (!map.terrain)
+    {
+        if (ImGui::Button("Add Flat Terrain"))
+        {
+            const auto before = map;
+            auto after = before;
+            after.terrain.emplace();
+            CommitManifestEdit(before, after, "Add terrain");
+        }
+        return;
+    }
+
+    auto patch = *map.terrain;
+    ImGui::TextUnformatted("33 x 33 height samples");
+    ImGui::InputFloat3("Terrain origin (m)", patch.origin.data());
+    ImGui::DragFloat("Sample spacing (m)", &patch.spacing, 0.05f, 0.05f, 100.0f, "%.2f",
+        ImGuiSliderFlags_AlwaysClamp);
+    if (patch != *map.terrain)
+    {
+        const auto before = map;
+        auto after = before;
+        after.terrain = patch;
+        std::string error;
+        if (m_map.SetManifest(after, error))
+        {
+            m_manifestEdit.Update(before, after, ImGui::GetActiveID(), m_undoHistory,
+                [this](const auto& state) { ApplyManifestSnapshot(state); }, "Transform terrain");
+            m_sceneReloadRequested = true;
+        }
+        else m_status = error;
+    }
+
+    if (ImGui::Combo("Viewport brush", &m_terrainStrokeMode, "Off\0Raise\0Lower\0"))
+    {
+        m_pickTerrainBrushCenter = false;
+        m_terrainStrokeActive = false;
+        m_terrainStroke.clear();
+    }
+    if (m_terrainStrokeMode != 0)
+        ImGui::TextWrapped("Drag over terrain. Release to apply, or press Escape to cancel.");
+    if (ImGui::Button(m_pickTerrainBrushCenter ? "Cancel Picking" : "Pick Brush Center"))
+    {
+        m_pickTerrainBrushCenter = !m_pickTerrainBrushCenter;
+        m_terrainStrokeMode = 0;
+        m_terrainStrokeActive = false;
+        m_terrainStroke.clear();
+    }
+    if (m_pickTerrainBrushCenter) ImGui::TextWrapped("Click the terrain in the viewport, or press Escape.");
+    ImGui::InputFloat2("Brush center XZ (m)", m_terrainBrushCenter.data());
+    ImGui::DragFloat("Brush radius (m)", &m_terrainBrushRadius, 0.1f, 0.05f, 3200.0f, "%.2f",
+        ImGuiSliderFlags_AlwaysClamp);
+    ImGui::DragFloat("Height change (m)", &m_terrainBrushHeight, 0.05f, 0.01f, 1000.0f, "%.2f",
+        ImGuiSliderFlags_AlwaysClamp);
+    const bool raise = ImGui::Button("Raise");
+    ImGui::SameLine();
+    const bool lower = ImGui::Button("Lower");
+    ImGui::SameLine();
+    const bool remove = ImGui::Button("Remove Terrain");
+    if (!raise && !lower && !remove) return;
+
+    const auto before = m_map.Document();
+    auto after = before;
+    if (remove)
+    {
+        after.terrain.reset();
+        CommitManifestEdit(before, after, "Remove terrain");
+    }
+    else if (Tank::Map::SculptTerrain(*after.terrain, m_terrainBrushCenter, m_terrainBrushRadius,
+        raise ? m_terrainBrushHeight : -m_terrainBrushHeight))
+        CommitManifestEdit(before, after, raise ? "Raise terrain" : "Lower terrain");
+}
+
+void MapEditorMode::DrawWideWaterSettings()
+{
+    m_wideWaterPanelOpen = ImGui::CollapsingHeader("Wide Water");
+    if (!m_wideWaterPanelOpen) return;
+
+    using Tank::Map::WideWaterShape;
+    const auto& map = m_map.Document();
+    ImGui::Text("Default: %s", map.defaultWideWater.empty() ? "None" : map.defaultWideWater.c_str());
+    for (const auto& area : map.wideWater)
+    {
+        ImGui::PushID(area.id.c_str());
+        if (ImGui::Selectable(area.id.c_str(), area.id == m_wideWaterSelectedId))
+        {
+            m_wideWaterSelectedId = area.id;
+            m_wideWaterDraft = area;
+        }
+        ImGui::PopID();
+    }
+
+    const bool addRiver = ImGui::Button("Add River");
+    ImGui::SameLine();
+    const bool addPond = ImGui::Button("Add Pond");
+    if (addRiver || addPond)
+    {
+        const auto before = map;
+        auto updated = before;
+        Tank::Map::WideWaterArea area;
+        const std::string baseId = addRiver ? "river" : "pond";
+        area.id = baseId;
+        for (int suffix = 2; std::any_of(map.wideWater.begin(), map.wideWater.end(),
+            [&area](const auto& existing) { return existing.id == area.id; }); ++suffix)
+        {
+            area.id = baseId + "-" + std::to_string(suffix);
+        }
+        area.shape = addRiver ? WideWaterShape::Rectangle : WideWaterShape::Ellipse;
+        updated.wideWater.push_back(area);
+        if (CommitManifestEdit(before, updated, "Add wide water"))
+        {
+            m_wideWaterSelectedId = area.id;
+            m_wideWaterDraft = area;
+        }
+        return;
+    }
+
+    const auto selected = std::find_if(map.wideWater.begin(), map.wideWater.end(),
+        [this](const auto& area) { return area.id == m_wideWaterSelectedId; });
+    if (selected == map.wideWater.end()) return;
+
+    ImGui::PushID("WideWaterSettings");
+    auto& draft = m_wideWaterDraft;
+    ImGui::InputText("ID", &draft.id);
+    if (draft.shape != WideWaterShape::RiverSpline)
+    {
+        int shape = draft.shape == WideWaterShape::Ellipse ? 1 : 0;
+        if (ImGui::Combo("Shape", &shape, "Rectangle\0Ellipse\0"))
+            draft.shape = shape == 1 ? WideWaterShape::Ellipse : WideWaterShape::Rectangle;
+        ImGui::InputFloat2("Center XZ (m)", draft.centerXZ.data());
+        ImGui::InputFloat2("Half size XZ (m)", draft.halfSizeXZ.data());
+        if (draft.shape == WideWaterShape::Rectangle)
+        {
+            ImGui::BeginDisabled(!CanPreviewWideWater(draft));
+            if (ImGui::Button("Convert to River Spline"))
+            {
+                draft.shape = WideWaterShape::RiverSpline;
+                draft.controlPoints = {
+                    {{draft.centerXZ[0], draft.centerXZ[1] - draft.halfSizeXZ[1]}, draft.halfSizeXZ[0]},
+                    {{draft.centerXZ[0], draft.centerXZ[1] + draft.halfSizeXZ[1]}, draft.halfSizeXZ[0]}
+                };
+                draft.centerXZ = {};
+                draft.halfSizeXZ = {1.0f, 1.0f};
+            }
+            ImGui::EndDisabled();
+        }
+    }
+    const bool spline = draft.shape == WideWaterShape::RiverSpline;
+    if (spline)
+    {
+        auto& points = draft.controlPoints;
+        std::optional<size_t> removePoint;
+        std::optional<std::pair<size_t, size_t>> movePoint;
+        for (size_t i = 0; i < points.size(); ++i)
+        {
+            ImGui::PushID(static_cast<int>(i));
+            ImGui::SeparatorText(("Point " + std::to_string(i + 1)).c_str());
+            ImGui::InputFloat2("Center XZ (m)", points[i].centerXZ.data());
+            ImGui::InputFloat("Half width (m)", &points[i].halfWidth);
+            ImGui::BeginDisabled(i == 0);
+            if (ImGui::SmallButton("Move Up")) movePoint = {{i, i - 1}};
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            ImGui::BeginDisabled(i + 1 == points.size());
+            if (ImGui::SmallButton("Move Down")) movePoint = {{i, i + 1}};
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            ImGui::BeginDisabled(points.size() <= 2);
+            if (ImGui::SmallButton("Remove Point")) removePoint = i;
+            ImGui::EndDisabled();
+            ImGui::PopID();
+        }
+        if (removePoint) points.erase(points.begin() + *removePoint);
+        else if (movePoint) std::swap(points[movePoint->first], points[movePoint->second]);
+        ImGui::BeginDisabled(points.size() >= Tank::Map::MaxRiverControlPoints);
+        if (ImGui::Button("Add Point"))
+        {
+            auto point = points.back();
+            const auto& previous = points[points.size() - 2];
+            for (size_t axis = 0; axis < 2; ++axis)
+                point.centerXZ[axis] += (point.centerXZ[axis] - previous.centerXZ[axis]) * 0.5f;
+            points.push_back(point);
+        }
+        ImGui::EndDisabled();
+    }
+    ImGui::InputFloat("Water level Y (m)", &draft.surfaceY);
+    ImGui::InputFloat(spline ? "Flow along river (m/s)" : "Flow Z (m/s)", &draft.flowZ);
+    const bool validSpline = !spline || Tank::Map::SampleRiverSpline(draft.controlPoints).has_value();
+    if (!validSpline) ImGui::TextWrapped("Enter valid positions and positive widths for the river points.");
+    if (spline && draft != *selected && ImGui::Button("Revert Draft")) draft = *selected;
+
+    const bool isDefault = map.defaultWideWater == selected->id;
+    ImGui::BeginDisabled(draft == *selected || !validSpline);
+    const bool apply = ImGui::Button("Apply Water Settings");
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    const bool remove = ImGui::Button("Remove Water");
+    const bool toggleDefault = ImGui::Button(isDefault ? "Clear Default" : "Set as Default");
+    ImGui::BeginDisabled(spline || !CanPreviewWideWater(draft));
+    m_wideWaterFocusRequested = ImGui::Button("Focus Water");
+    ImGui::EndDisabled();
+    ImGui::TextWrapped("Apply changes, then Save to use them in gameplay.");
+    ImGui::PopID();
+
+    if (!apply && !remove && !toggleDefault) return;
+
+    const auto before = map;
+    auto updated = before;
+    const auto updatedArea = updated.wideWater.begin() + (selected - map.wideWater.begin());
+    if (apply)
+    {
+        if (isDefault) updated.defaultWideWater = draft.id;
+        *updatedArea = draft;
+        if (CommitManifestEdit(before, updated, "Edit wide water"))
+            m_wideWaterSelectedId = draft.id;
+    }
+    else if (remove)
+    {
+        if (isDefault) updated.defaultWideWater.clear();
+        updated.wideWater.erase(updatedArea);
+        if (CommitManifestEdit(before, updated, "Remove wide water"))
+            m_wideWaterSelectedId.clear();
+    }
+    else if (toggleDefault)
+    {
+        updated.defaultWideWater = isDefault ? "" : selected->id;
+        CommitManifestEdit(before, updated, "Change default wide water");
+    }
+}
+
 bool MapEditorMode::DrawUi(HWND__* owner, bool* outputWindowVisible)
 {
     const auto* viewport = ImGui::GetMainViewport();
@@ -1420,12 +1922,20 @@ bool MapEditorMode::DrawUi(HWND__* owner, bool* outputWindowVisible)
             CommitManifestEdit(before, after, "Set map playable");
         }
         ImGui::TextUnformatted(m_map.IsDirty() ? "Unsaved changes" : "Saved");
+        DrawTerrainSettings();
+        DrawWideWaterSettings();
         DrawMapTree();
         const auto& document = m_map.Document();
         ImGui::Text("Models: %zu", document.instances.size());
         ImGui::Text("Clear areas: %zu", document.clearAreas.size());
         ImGui::SeparatorText("Grid");
         if (ImGui::Checkbox("Show Grid", &m_showGrid)) m_sceneReloadRequested = true;
+        int gridRenderer = m_useGpuGrid ? 1 : 0;
+        if (ImGui::Combo("Grid renderer", &gridRenderer, "Existing\0GPU grid\0"))
+        {
+            m_useGpuGrid = gridRenderer == 1;
+            m_sceneReloadRequested = true;
+        }
         ImGui::Checkbox("Grid Snap", &m_gridSnapEnabled);
         ImGui::TextDisabled("Snap movement in world XYZ using Spacing (m).");
         bool gridChanged = ImGuiWidgets::SliderFloatWithControls(

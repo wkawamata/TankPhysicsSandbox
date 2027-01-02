@@ -1,4 +1,5 @@
 #include "Map/MapManifest.h"
+#include "Map/RiverSpline.h"
 #include "Map/MapHierarchy.h"
 #include "Map/GltfHitMesh.h"
 #include "Ui/SceneTreeUI.h"
@@ -27,6 +28,80 @@ int main()
     using Json = nlohmann::json;
     try
     {
+        const std::array straight{RiverControlPoint{{0, 0}, 2}, RiverControlPoint{{0, 20}, 4}};
+        const auto line = SampleRiverSpline(straight);
+        Check(line && line->size() == 2 && line->back().distanceAlong == 20.0f, "Two points define a straight river");
+        const auto inside = LocateOnRiver(*line, {2.0f, 10.0f});
+        const auto outside = LocateOnRiver(*line, {4.0f, 10.0f});
+        Check(inside && inside->IsInside() && inside->halfWidth == 3.0f &&
+            inside->distanceAlong == 10.0f && inside->signedAcross == -2.0f &&
+            inside->tangentXZ == std::array{0.0f, 1.0f} && outside && !outside->IsInside(),
+            "River lookup returns variable width, arc distance and flow tangent");
+        const std::array reversed{straight.back(), straight.front()};
+        const auto reverseLine = SampleRiverSpline(reversed);
+        Check(reverseLine && LocateOnRiver(*reverseLine, {0, 10})->tangentXZ[1] == -1.0f,
+            "Reversing point order reverses the tangent");
+        const std::array curved{RiverControlPoint{{0, 0}, 2}, RiverControlPoint{{6, 7}, 3},
+            RiverControlPoint{{-4, 14}, 2}, RiverControlPoint{{0, 22}, 4}};
+        const auto curve = SampleRiverSpline(curved);
+        Check(curve && curve->size() > curved.size() && curve->front().centerXZ == curved.front().centerXZ &&
+            curve->back().centerXZ == curved.back().centerXZ && curve->back().distanceAlong > 22.0f,
+            "S curve subdivides and preserves endpoints");
+        Manifest riverMap, savedRiver;
+        WideWaterArea spline;
+        spline.id = "winding-river";
+        spline.shape = WideWaterShape::RiverSpline;
+        spline.controlPoints.assign(curved.begin(), curved.end());
+        spline.surfaceY = 1.5f;
+        spline.flowZ = -0.8f;
+        riverMap.wideWater = {spline};
+        riverMap.defaultWideWater = spline.id;
+        std::string riverJson, riverError;
+        Check(SerializeManifest(riverMap, riverJson, riverError) &&
+            DeserializeManifest(riverJson, savedRiver, riverError) &&
+            savedRiver.wideWater == riverMap.wideWater &&
+            savedRiver.defaultWideWater == spline.id, "Spline and signed flow survive a manifest round trip");
+        auto invalidRiver = Json::parse(riverJson);
+        invalidRiver["wideWater"][0]["controlPoints"][0]["halfWidth"] = -1;
+        Check(!DeserializeManifest(invalidRiver.dump(), savedRiver, riverError) &&
+            savedRiver.wideWater == riverMap.wideWater, "Invalid river width is rejected atomically");
+
+        const std::array duplicate{straight.front(), straight.front()};
+        const std::array zeroWidth{straight.front(), RiverControlPoint{{0, 20}, 0}};
+        const std::array nonfinite{straight.front(),
+            RiverControlPoint{{0, std::numeric_limits<float>::infinity()}, 1}};
+        Check(!SampleRiverSpline({}) && !SampleRiverSpline(duplicate) && !SampleRiverSpline(zeroWidth) &&
+            !SampleRiverSpline(nonfinite), "Invalid river control points are rejected");
+
+        TerrainPatch patch;
+        Check(SculptTerrain(patch, {0.0f, 0.0f}, 2.0f, 1.0f), "Raise local terrain");
+        constexpr auto midpoint = TerrainPatch::SampleCount * 16 + 16;
+        Check(patch.heights[midpoint] == 1.0f && patch.heights[midpoint + 1] == 0.5f &&
+            patch.heights[midpoint + 2] == 0.0f, "Terrain brush falloff is bounded");
+        Check(SculptTerrain(patch, {0.0f, 0.0f}, 1.0f, -0.25f) &&
+            patch.heights[midpoint] == 0.75f, "Lower local terrain");
+        TerrainPatch strokePatch;
+        const TerrainStrokePoint stroke[] = {
+            std::array{-4.0f, 0.0f}, std::array{4.0f, 0.0f}, std::array{4.0f, 0.0f},
+            std::nullopt, std::array{12.0f, 0.0f}
+        };
+        Check(SculptTerrainStroke(strokePatch, stroke, 2.0f, 1.0f), "Apply terrain stroke");
+        Check(strokePatch.heights[midpoint] == 1.0f &&
+            strokePatch.heights[midpoint + 4] == 1.0f &&
+            strokePatch.heights[midpoint + 8] == 0.0f &&
+            strokePatch.heights[midpoint + 12] == 1.0f,
+            "Stroke interpolates hits, ignores duplicates, and does not bridge gaps");
+
+        const auto mesh = BuildTerrainMesh(patch);
+        Check(mesh.vertices[midpoint][1] == 0.75f && mesh.triangles.size() == 2048,
+            "Terrain mesh includes the edited elevations");
+        Manifest terrainMap, restoredTerrain;
+        terrainMap.terrain = patch;
+        std::string terrainJson, terrainError;
+        Check(SerializeManifest(terrainMap, terrainJson, terrainError) &&
+            DeserializeManifest(terrainJson, restoredTerrain, terrainError) &&
+            restoredTerrain.terrain == terrainMap.terrain, "Terrain survives saving and loading");
+
         Manifest source;
         source.playerSpawn = { { 3.0f, 2.5f, -4.0f }, { 10.0f, 90.0f, -15.0f } };
         source.instances = {
@@ -513,6 +588,35 @@ int main()
         Check(DeserializeManifest(legacyArea.dump(), loaded, error) && loaded.clearAreas[0].center[0] == 3 &&
             loaded.clearAreas[0].size[2] == 4 && loaded.clearAreas[0].rotationDegrees[1] == 0,
             "Legacy Center/Size regions preserve dimensions with zero rotation");
+        Check(!loaded.water, "Legacy manifests omit water");
+        Manifest river;
+        river.water = WaterArea{{-8, 0, -4}, {64, 16, 32}, 0.25f, 1.15f};
+        Check(SerializeManifest(river, renamedJson, error) && DeserializeManifest(renamedJson, loaded, error) &&
+            loaded.water && loaded.water->origin == river.water->origin && loaded.water->cells == river.water->cells &&
+            loaded.water->spacing == river.water->spacing && loaded.water->surfaceY == river.water->surfaceY,
+            "Persist the optional water volume in world coordinates");
+        auto invalidWater = nlohmann::json::parse(renamedJson);
+        invalidWater["water"]["cells"][0] = 65;
+        Check(!DeserializeManifest(invalidWater.dump(), loaded, error) && loaded.water && loaded.water->cells[0] == 64,
+            "Reject invalid water grid size without replacing the loaded map");
+        river.water->surfaceY = 5;
+        Check(!SerializeManifest(river, renamedJson, error), "Reject a water surface above the volume");
+        Manifest scenic;
+        scenic.wideWater = {{"river", WideWaterShape::Rectangle, {0, 2}, {6, 10}, 1.15f, 0.65f},
+                            {"pond", WideWaterShape::Ellipse, {3, 6}, {2, 4}, 0.9f, 0}};
+        scenic.defaultWideWater = "pond";
+        Check(SerializeManifest(scenic, renamedJson, error) && DeserializeManifest(renamedJson, loaded, error) &&
+            loaded.wideWater == scenic.wideWater && loaded.defaultWideWater == "pond",
+            "Persist named planar water regions with independent flow and default");
+        auto invalidWideWater = nlohmann::json::parse(renamedJson);
+        invalidWideWater["wideWater"][0]["halfSizeXZ"][0] = 0;
+        Check(!DeserializeManifest(invalidWideWater.dump(), loaded, error) && loaded.defaultWideWater == "pond",
+            "Reject invalid water footprint without overwriting the map");
+        scenic.defaultWideWater = "missing";
+        Check(!SerializeManifest(scenic, renamedJson, error), "Reject unknown default water region");
+        scenic.defaultWideWater.clear();
+        scenic.wideWater[1].id = scenic.wideWater[0].id;
+        Check(!SerializeManifest(scenic, renamedJson, error), "Reject duplicate water region names");
         std::cout << "PASS MapManifest\n";
         return 0;
     }

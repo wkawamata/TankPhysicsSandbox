@@ -9,6 +9,9 @@
 #include <d3d12sdklayers.h>
 
 #include "App/BoxDropMode.h"
+#ifdef TANK_ENABLE_FLUID
+#include "App/WaterTestMode.h"
+#endif
 #include "App/MapEditorMode.h"
 #include "App/CameraController.h"
 #include "App/GameViewport.h"
@@ -75,6 +78,9 @@ private:
     {
         TopMenu,
         PhysicsBoxDrop,
+#ifdef TANK_ENABLE_FLUID
+        WaterTest,
+#endif
         PhysicsTrackedVehicle,
         MapEditor,
     };
@@ -112,6 +118,9 @@ private:
     bool LoadAutoMap();
     void EnterTrackedVehicleMode();
     void EnterBoxDropMode();
+#ifdef TANK_ENABLE_FLUID
+    void EnterWaterTest();
+#endif
     void ActivateOrbitCamera(Engine::Scene& scene, const DirectX::XMFLOAT3& pivot);
     void ApplyActiveCameraScene();
     Engine::CameraState* ActiveCamera();
@@ -158,6 +167,53 @@ private:
 
     // Mode state
     BoxDropMode m_boxDropMode;
+#ifdef TANK_ENABLE_FLUID
+    Tank::App::WaterTestMode m_waterTestMode;
+    int m_waterDepthPreset = 2;
+    bool m_waterAutoPlay = false;
+    bool m_waterValidate = false;
+    bool m_stageWaterCrossing = false;
+    bool m_stageWaterProfile = false;
+    bool m_stageWaterProfileDry = false;
+    enum class WideWaterDemo { None, River, Pond, Hybrid };
+    WideWaterDemo m_wideWaterDemo = WideWaterDemo::None;
+    std::string m_requestedWideWater;
+    bool m_wideWavesEnabled = true;
+    bool m_widePicInlet = false;
+    float m_widePicBaseFlowZ = 0.0f;
+    bool m_adaptivePic = false;
+    bool m_widePicOutlet = false;
+    bool m_outletWaveSent = false;
+    bool m_outletWaveReached = false;
+    float m_wideLastContact = -1.0f;
+    bool m_widePassedPicBounds = false;
+    std::optional<Engine::WideWaterSurface> m_wideSurface;
+    std::vector<Tank::Map::RiverSample> m_wideRiverSamples;
+    std::array<float, 2> m_wideWaveStart{};
+    void UpdateWideWater();
+    bool m_stageFoam = true;
+    struct WaterPressureDisplay
+    {
+        bool enabled = false;
+        int layer = -1;
+        bool operator==(const WaterPressureDisplay&) const = default;
+    };
+    WaterPressureDisplay m_waterPressureDisplay;
+    struct WaterBedDisplay
+    {
+        int mode = 0;
+        bool bounds = false;
+        bool operator==(const WaterBedDisplay&) const = default;
+    };
+    WaterBedDisplay m_waterBedDisplay;
+    bool m_waterBoundaryVelocity = false;
+    bool m_waterPressureReaction = false;
+    bool m_stageSplash = true;
+    int m_stageWaterProfileStep = 0;
+    UINT64 m_stageWaterRendererFrame = 0;
+    Microsoft::WRL::ComPtr<IDXGIAdapter3> m_stageWaterProfileAdapter;
+    Tank::App::WaterTestMode::Run m_waterRun = Tank::App::WaterTestMode::Run::Straight;
+#endif
     MapEditorMode m_mapEditorMode;
     Tank::Rendering::MapEditorScenePresenter m_mapEditorScenePresenter;
     TrackedVehicleMode m_trackedVehicleMode;

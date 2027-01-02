@@ -1,8 +1,11 @@
 #pragma once
 
+#include "Map/RiverSpline.h"
+
 #include <array>
 #include <string>
 #include <optional>
+#include <span>
 #include <map>
 #include <vector>
 
@@ -104,11 +107,54 @@ namespace Tank::Map
         Transform transform;
     };
 
+    struct WaterArea
+    {
+        std::array<float, 3> origin{};
+        std::array<unsigned, 3> cells{64, 24, 48};
+        float spacing = 0.25f;
+        float surfaceY = 1.0f;
+    };
+
+    enum class WideWaterShape { Rectangle, Ellipse, RiverSpline };
+
+    struct WideWaterArea
+    {
+        std::string id;
+        WideWaterShape shape = WideWaterShape::Rectangle;
+        std::array<float, 2> centerXZ{};
+        std::array<float, 2> halfSizeXZ{1.0f, 1.0f};
+        float surfaceY = 0.0f;
+        float flowZ = 0.0f;
+        std::vector<RiverControlPoint> controlPoints;
+        bool operator==(const WideWaterArea&) const = default;
+    };
+
+    struct TerrainPatch
+    {
+        static constexpr unsigned SampleCount = 33;
+        std::array<float, 3> origin{-16.0f, 0.0f, -16.0f};
+        float spacing = 1.0f;
+        std::array<float, SampleCount * SampleCount> heights{};
+        bool operator==(const TerrainPatch&) const = default;
+    };
+
+    // Offset heights inside the brush radius, with linear falloff.
+    bool SculptTerrain(TerrainPatch& terrain, const std::array<float, 2>& centerXZ,
+        float radius, float heightDelta);
+
+    using TerrainStrokePoint = std::optional<std::array<float, 2>>;
+    bool SculptTerrainStroke(TerrainPatch& terrain, std::span<const TerrainStrokePoint> points,
+        float radius, float heightDelta);
+
     struct Manifest
     {
         // Empty only for legacy manifests; MapName falls back to the folder name.
         std::string name;
         bool playable = true;
+        std::optional<WaterArea> water;
+        std::optional<TerrainPatch> terrain;
+        std::vector<WideWaterArea> wideWater;
+        std::string defaultWideWater;
         Transform playerSpawn = { { 0.0f, 2.0f, 0.0f }, {} };
         std::vector<Instance> instances;
         std::vector<ClearArea> clearAreas;

@@ -43,9 +43,13 @@ public:
     bool CanUndo() const { return m_map.IsOpen() && (m_undoHistory.CanUndo() ||
         m_viewEdit.HasPending() || m_enemyCatalogEdit.HasPending() || m_manifestEdit.HasPending() || m_gizmoEdit.HasPending()); }
     bool CanRedo() const { return m_map.IsOpen() && m_undoHistory.CanRedo(); }
+    std::optional<Tank::Map::WideWaterArea> ConsumeWideWaterFocusRequest();
+    void DrawTerrainBrushOutline(const Engine::CameraState& camera) const;
+    void DrawWideWaterOutline(const Engine::CameraState& camera) const;
     void DrawPlacementGizmo(const Engine::CameraState& camera, float aspectRatio);
     bool PlacementGizmoCapturesMouse() const;
     void UpdateViewportPicking(const std::function<std::optional<std::string>(float, float)>& pick,
+        const std::function<std::optional<std::array<float, 2>>(const Tank::Map::TerrainPatch&, float, float)>& pickTerrain,
         const std::function<std::vector<std::string>(float,float,float,float)>& rectangle);
     void RequestExit();
     void RequestApplicationExit();
@@ -64,6 +68,7 @@ public:
     float GridSpacingMeters() const { return m_gridSpacingMeters; }
     int GridHalfCellCount() const { return m_gridHalfCellCount; }
     bool GridVisible() const { return m_showGrid; }
+    bool UsesGpuGrid() const { return m_useGpuGrid; }
     float GridLineWidthMeters() const { return m_gridLineWidthMeters; }
     bool CameraWindowVisible() const { return m_showCameraWindow; }
     void SetCameraWindowVisible(bool visible)
@@ -112,6 +117,21 @@ private:
         const Tank::Map::Manifest& after, const char* name);
     void RecordManifestEdit(const Tank::Map::Manifest& before,
         const Tank::Map::Manifest& after, const char* name);
+    void DrawTerrainSettings();
+    int m_terrainStrokeMode = 0;
+    bool m_terrainStrokeActive = false;
+    std::vector<Tank::Map::TerrainStrokePoint> m_terrainStroke;
+    Tank::Map::TerrainStrokePoint m_terrainBrushHover;
+    bool m_pickTerrainBrushCenter = false;
+    std::array<float, 2> m_terrainBrushCenter{};
+    float m_terrainBrushRadius = 3.0f;
+    float m_terrainBrushHeight = 0.5f;
+    void DrawWideWaterSettings();
+    bool m_wideWaterPanelOpen = false;
+    bool m_wideWaterFocusRequested = false;
+    std::string m_wideWaterSelectedId;
+    Tank::Map::WideWaterArea m_wideWaterDraft;
+
     void ApplyManifestSnapshot(const Tank::Map::Manifest& manifest);
     void FlushPendingManifestEdit();
     void FlushPendingGizmoEdit();
@@ -181,6 +201,7 @@ private:
     std::optional<std::filesystem::path> m_closedMapFolder;
     AssetValidator m_assetValidator;
     bool m_showGrid = true;
+    bool m_useGpuGrid = false;
     bool m_gridSnapEnabled = false;
     float m_gridSpacingMeters = 1.0f;
     int m_gridHalfCellCount = 10;
